@@ -1,0 +1,512 @@
+import { OrganizationRole, Prisma, type User } from "@prisma/client";
+import { Router, type Request, type Response } from "express";
+import { rateLimit } from "express-rate-limit";
+import { prisma } from "../db/prisma.js";
+import { hashPassword, verifyPassword } from "../security/password.js";
+import {
+  createRefreshToken,
+  hashRefreshToken,
+  issueAccessToken,
+  refreshSessionLifetimeMs,
+  refreshTokenMatches,
+} from "../security/tokens.js";
+import {
+  requireAuth,
+  requireOrganization,
+  requireOrganizationRole,
+  type AuthContext,
+} from "./auth-middleware.js";
+import { taskRouter } from "../tasks/task-router.js";
+import { dashboardRouter } from "../organizations/dashboard-router.js";
+
+export const authRouter = Router();
+const REFRESH_COOKIE = "worksphere_refresh";
+const COOKIE_PATH = "/api/v1/auth";
+let dummyPasswordHash: Promise<string> | undefined;
+
+function getDummyPasswordHash(): Promise<string> {
+  dummyPasswordHash ??= hashPassword("worksphere-invalid-user-timing-password");
+  return dummyPasswordHash;
+}
+
+function cookieOptions(maxAgeSeconds?: number): string {
+  const values = [
+    `${REFRESH_COOKIE}=`,
+    `Path=${COOKIE_PATH}`,
+    "HttpOnly",
+    "SameSite=Strict",
+  ];
+  if (process.env.NODE_ENV === "production") values.push("Secure");
+  if (maxAgeSeconds !== undefined) values.push(`Max-Age=${maxAgeSeconds}`);
+  return values.join("; ");
+}
+
+function setRefreshCookie(res: Response, refreshToken: string) {
+  const maxAge = Math.floor(refreshSessionLifetimeMs / 1000);
+  res.setHeader(
+    "Set-Cookie",
+    `${REFRESH_COOKIE}=${encodeURIComponent(refreshToken)}; Path=${COOKIE_PATH}; HttpOnly; SameSite=Strict${process.env.NODE_ENV === "production" ? "; Secure" : ""}; Max-Age=${maxAge}`,
+  );
+}
+
+function clearRefreshCookie(res: Response) {
+  res.setHeader(
+    "Set-Cookie",
+    `${cookieOptions(0)}; Expires=Thu, 01 Jan 1970 00:00:00 GMT`,
+  );
+}
+
+function readRefreshCookie(req: Request): string | null {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(";")) {
+    const separator = part.indexOf("=");
+    if (separator < 0 || part.slice(0, separator).trim() !== REFRESH_COOKIE)
+      continue;
+    try {
+      return decodeURIComponent(part.slice(separator + 1).trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function validOrigin(req: Request, res: Response): boolean {
+  const origin = req.header("origin");
+  const expected = process.env.WEB_ORIGIN ?? "http://localhost:3000";
+  if (!origin || origin === expected) return true;
+  res.status(403).json({
+    error: {
+      code: "INVALID_ORIGIN",
+      message: "The request origin is not allowed.",
+      requestId: res.locals.requestId,
+    },
+  });
+  return false;
+}
+
+function safeUser(user: Pick<User, "id" | "email" | "name" | "platformRole">) {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    platformRole: user.platformRole,
+  };
+}
+
+function requestOrganizationId(req: Request): string {
+  const value = req.params.organizationId;
+  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: "RATE_LIMITED",
+      message: "Too many login attempts. Try again later.",
+    },
+  },
+});
+
+authRouter.post("/login", loginLimiter, async (req, res) => {
+  if (!validOrigin(req, res)) return;
+
+  const body: unknown = req.body;
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("email" in body) ||
+    !("password" in body)
+  ) {
+    res.status(400).json({
+      error: {
+        code: "INVALID_REQUEST",
+        message: "Email and password are required.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+  const email =
+    typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  const password = typeof body.password === "string" ? body.password : "";
+  if (
+    !email ||
+    email.length > 254 ||
+    !email.includes("@") ||
+    !password ||
+    password.length > 1024
+  ) {
+    res.status(400).json({
+      error: {
+        code: "INVALID_REQUEST",
+        message: "Enter a valid email and password.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+
+  const user = await prisma.user.findFirst({
+    where: { email: { equals: email, mode: "insensitive" } },
+  });
+  const passwordValid = await verifyPassword(
+    password,
+    user?.passwordHash ?? (await getDummyPasswordHash()),
+  );
+  if (!user || !passwordValid) {
+    res.status(401).json({
+      error: {
+        code: "INVALID_CREDENTIALS",
+        message: "Email or password is incorrect.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+
+  const { sessionId, token } = createRefreshToken();
+  const accessToken = issueAccessToken(user.id, sessionId);
+  const now = new Date();
+  await prisma.authSession.create({
+    data: {
+      id: sessionId,
+      userId: user.id,
+      refreshTokenHash: hashRefreshToken(token),
+      expiresAt: new Date(now.getTime() + refreshSessionLifetimeMs),
+      userAgent: req.get("user-agent")?.slice(0, 500),
+      ipAddress: req.ip?.slice(0, 64),
+    },
+  });
+  setRefreshCookie(res, token);
+  res.status(200).json({
+    data: { accessToken, tokenType: "Bearer", user: safeUser(user) },
+  });
+});
+
+authRouter.post("/refresh", async (req, res) => {
+  if (!validOrigin(req, res)) return;
+  const oldToken = readRefreshCookie(req);
+  if (!oldToken) {
+    clearRefreshCookie(res);
+    res.status(401).json({
+      error: {
+        code: "INVALID_SESSION",
+        message: "A valid refresh session is required.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+  const [sessionId] = oldToken.split(".");
+  if (!sessionId) {
+    clearRefreshCookie(res);
+    res.status(401).json({
+      error: {
+        code: "INVALID_SESSION",
+        message: "A valid refresh session is required.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+
+  const now = new Date();
+  const rotated = await prisma.$transaction(async (tx) => {
+    const session = await tx.authSession.findUnique({
+      where: { id: sessionId },
+      include: { user: true },
+    });
+    if (
+      !session ||
+      session.revokedAt ||
+      session.expiresAt <= now ||
+      !refreshTokenMatches(oldToken, session.refreshTokenHash)
+    )
+      return null;
+
+    const { token } = createRefreshToken(session.id);
+    const accessToken = issueAccessToken(session.userId, session.id);
+    const newHash = hashRefreshToken(token);
+    const updated = await tx.authSession.updateMany({
+      where: {
+        id: session.id,
+        refreshTokenHash: session.refreshTokenHash,
+        revokedAt: null,
+        expiresAt: { gt: now },
+      },
+      data: {
+        refreshTokenHash: newHash,
+        expiresAt: new Date(now.getTime() + refreshSessionLifetimeMs),
+        lastUsedAt: now,
+      },
+    });
+    if (updated.count !== 1) return null;
+    return { session, token, accessToken };
+  });
+
+  if (!rotated) {
+    clearRefreshCookie(res);
+    res.status(401).json({
+      error: {
+        code: "INVALID_SESSION",
+        message: "A valid refresh session is required.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+
+  setRefreshCookie(res, rotated.token);
+  res.status(200).json({
+    data: {
+      accessToken: rotated.accessToken,
+      tokenType: "Bearer",
+      user: safeUser(rotated.session.user),
+    },
+  });
+});
+
+authRouter.post("/logout", async (req, res) => {
+  if (!validOrigin(req, res)) return;
+  const token = readRefreshCookie(req);
+  if (token) {
+    const [sessionId] = token.split(".");
+    if (sessionId) {
+      const session = await prisma.authSession.findUnique({
+        where: { id: sessionId },
+      });
+      if (
+        session &&
+        refreshTokenMatches(token, session.refreshTokenHash) &&
+        !session.revokedAt
+      ) {
+        await prisma.authSession.updateMany({
+          where: {
+            id: sessionId,
+            refreshTokenHash: session.refreshTokenHash,
+            revokedAt: null,
+          },
+          data: { revokedAt: new Date() },
+        });
+      }
+    }
+  }
+  clearRefreshCookie(res);
+  res.status(204).end();
+});
+
+authRouter.get("/me", requireAuth, (req, res) => {
+  const auth = res.locals.auth as AuthContext;
+  res.status(200).json({
+    data: {
+      user: {
+        id: auth.userId,
+        email: auth.email,
+        name: auth.name,
+        platformRole: auth.platformRole,
+      },
+    },
+  });
+});
+
+authRouter.get("/organizations", requireAuth, async (_req, res) => {
+  const auth = res.locals.auth as AuthContext;
+  const memberships = await prisma.membership.findMany({
+    where: {
+      userId: auth.userId,
+      status: "ACTIVE",
+      organization: { status: "ACTIVE" },
+    },
+    select: {
+      role: true,
+      organization: { select: { id: true, name: true, slug: true } },
+    },
+    orderBy: { joinedAt: "asc" },
+  });
+  res.status(200).json({
+    data: {
+      organizations: memberships.map(({ role, organization }) => ({
+        ...organization,
+        role,
+      })),
+    },
+  });
+});
+
+export const organizationRouter = Router();
+organizationRouter.use(taskRouter);
+organizationRouter.use(dashboardRouter);
+organizationRouter.get(
+  "/:organizationId/projects",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = requestOrganizationId(req);
+    const canViewAllProjects =
+      auth.organizationRole === OrganizationRole.OWNER ||
+      auth.organizationRole === OrganizationRole.PROJECT_MANAGER ||
+      auth.organizationRole === OrganizationRole.AUDITOR;
+    const where: Prisma.ProjectWhereInput = {
+      organizationId,
+      ...(canViewAllProjects
+        ? {}
+        : { memberships: { some: { userId: auth.userId } } }),
+    };
+    const projects = await prisma.project.findMany({
+      where,
+      select: {
+        id: true,
+        name: true,
+        description: true,
+        status: true,
+        startDate: true,
+        dueDate: true,
+        version: true,
+        createdAt: true,
+        updatedAt: true,
+        createdBy: { select: { name: true } },
+        _count: { select: { tasks: true } },
+      },
+      orderBy: { updatedAt: "desc" },
+    });
+    const projectIds = projects.map((project) => project.id);
+    const taskGroups = projectIds.length
+      ? await prisma.task.groupBy({
+          by: ["projectId", "status"],
+          where: { organizationId, projectId: { in: projectIds } },
+          _count: { _all: true },
+        })
+      : [];
+    const completedByProject = new Map<string, number>();
+    for (const group of taskGroups) {
+      if (group.status === "DONE") {
+        completedByProject.set(group.projectId, group._count._all);
+      }
+    }
+    res.status(200).json({
+      data: {
+        projects: projects.map((project) => {
+          const totalTasks = project._count.tasks;
+          const completedTasks = completedByProject.get(project.id) ?? 0;
+          return {
+            id: project.id,
+            name: project.name,
+            description: project.description,
+            status: project.status,
+            startDate: project.startDate,
+            dueDate: project.dueDate,
+            version: project.version,
+            createdAt: project.createdAt,
+            updatedAt: project.updatedAt,
+            ownerName: project.createdBy.name,
+            totalTasks,
+            completedTasks,
+            progress: totalTasks
+              ? Math.round((completedTasks / totalTasks) * 100)
+              : 0,
+          };
+        }),
+      },
+    });
+  },
+);
+
+organizationRouter.post(
+  "/:organizationId/projects",
+  requireAuth,
+  requireOrganization,
+  requireOrganizationRole(
+    OrganizationRole.OWNER,
+    OrganizationRole.PROJECT_MANAGER,
+  ),
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = requestOrganizationId(req);
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const description =
+      typeof req.body?.description === "string"
+        ? req.body.description.trim()
+        : undefined;
+    const startDateValue = req.body?.startDate;
+    const dueDateValue = req.body?.dueDate;
+    const startDate =
+      typeof startDateValue === "string" && startDateValue
+        ? new Date(`${startDateValue}T00:00:00.000Z`)
+        : null;
+    const dueDate =
+      typeof dueDateValue === "string" && dueDateValue
+        ? new Date(`${dueDateValue}T00:00:00.000Z`)
+        : null;
+    const validDate = (value: unknown, parsed: Date | null) =>
+      value === undefined ||
+      value === null ||
+      value === "" ||
+      (typeof value === "string" &&
+        /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+        parsed !== null &&
+        !Number.isNaN(parsed.getTime()) &&
+        parsed.toISOString().slice(0, 10) === value);
+    if (
+      !name ||
+      name.length > 120 ||
+      (description !== undefined && description.length > 2000) ||
+      !validDate(startDateValue, startDate) ||
+      !validDate(dueDateValue, dueDate) ||
+      (startDate && dueDate && startDate > dueDate)
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide a project name up to 120 characters, description up to 2000 characters, valid dates, and a due date no earlier than the start date.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const project = await prisma.$transaction(async (tx) => {
+      const created = await tx.project.create({
+        data: {
+          organizationId,
+          name,
+          description,
+          startDate,
+          dueDate,
+          createdById: auth.userId,
+          memberships: {
+            create: { userId: auth.userId, accessRole: "MANAGER" },
+          },
+        },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          status: true,
+          startDate: true,
+          dueDate: true,
+          version: true,
+          createdAt: true,
+        },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId: created.id,
+          action: "PROJECT_CREATED",
+          details: { projectName: created.name },
+        },
+      });
+      return created;
+    });
+    res.status(201).json({ data: { project } });
+  },
+);

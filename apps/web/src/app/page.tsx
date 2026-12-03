@@ -1,0 +1,2904 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
+import {
+  api,
+  ApiError,
+  refreshSession,
+  type AssignedTask,
+  type ActivityItem,
+  type AuthUser,
+  type BoardTask,
+  type DashboardData,
+  type Organization,
+  type ProjectRecord,
+  type MyTasksData,
+  type RecentTask,
+} from "../lib/api";
+
+type Screen = "checking" | "login" | "dashboard";
+type WorkspaceView = "overview" | "projects" | "tasks" | "board" | "list";
+type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
+type TaskListSortField =
+  "title" | "assignee" | "dueDate" | "priority" | "status";
+const taskStatuses = ["TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED", "DONE"];
+const emptyMyTasks: MyTasksData = {
+  tasks: [],
+  summary: { total: 0, dueToday: 0, overdue: 0, inProgress: 0, completed: 0 },
+};
+
+function initials(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+function displayRole(role: string): string {
+  return role
+    .toLowerCase()
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function statusLabel(status: string): string {
+  const labels: Record<string, string> = {
+    TODO: "To do",
+    IN_PROGRESS: "In progress",
+    IN_REVIEW: "In review",
+    BLOCKED: "Blocked",
+    DONE: "Completed",
+    ACTIVE: "Active",
+    PLANNING: "Planning",
+    ON_HOLD: "On hold",
+    COMPLETED: "Completed",
+    ARCHIVED: "Archived",
+  };
+  return labels[status] ?? status;
+}
+
+function statusTone(status: string): string {
+  if (status === "DONE" || status === "COMPLETED" || status === "ACTIVE")
+    return "green";
+  if (status === "IN_PROGRESS" || status === "IN_REVIEW") return "purple";
+  if (status === "BLOCKED" || status === "ON_HOLD") return "amber";
+  return "slate";
+}
+
+function dateLabel(value: string | null, emptyLabel = "No due date"): string {
+  if (!value) return emptyLabel;
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(value));
+}
+
+function dueDateKey(value: string | null): string {
+  return value?.slice(0, 10) ?? "";
+}
+
+function isDueToday(value: string | null): boolean {
+  return dueDateKey(value) === new Date().toISOString().slice(0, 10);
+}
+
+function isOverdue(value: string | null): boolean {
+  const dueDate = dueDateKey(value);
+  return Boolean(dueDate && dueDate < new Date().toISOString().slice(0, 10));
+}
+
+function isUpcoming(value: string | null): boolean {
+  const dueDate = dueDateKey(value);
+  return Boolean(dueDate && dueDate > new Date().toISOString().slice(0, 10));
+}
+
+function relativeTime(value: string): string {
+  const seconds = Math.max(
+    0,
+    Math.floor((Date.now() - new Date(value).getTime()) / 1000),
+  );
+  if (seconds < 60) return "Just now";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} hr ago`;
+  return `${Math.floor(seconds / 86400)} days ago`;
+}
+
+function activityText(item: ActivityItem): string {
+  const actionText: Record<string, string> = {
+    TASK_CREATED: "created a task in",
+    TASK_UPDATED: "updated a task in",
+    TASK_COMPLETED: "completed a task in",
+    TASK_ASSIGNED: "assigned a task in",
+    PROJECT_CREATED: "created",
+    PROJECT_UPDATED: "updated",
+    COMMENT_ADDED: "commented in",
+    MEMBER_JOINED: "joined",
+  };
+  return actionText[item.action] ?? "updated";
+}
+
+function LoginScreen({
+  onLogin,
+}: {
+  onLogin: (email: string, password: string) => Promise<void>;
+}) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
+    try {
+      await onLogin(email, password);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Unable to sign in.");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-card" aria-labelledby="login-heading">
+        <a
+          className="login-brand"
+          href="#login"
+          aria-label="WorkSphere sign in"
+        >
+          <span className="brand-square">W</span>
+          <span>
+            WorkSphere<small>WORKSPACE OS</small>
+          </span>
+        </a>
+        <div className="login-orb" aria-hidden="true">
+          ✦
+        </div>
+        <p className="login-eyebrow">SECURE WORKSPACE ACCESS</p>
+        <h1 id="login-heading">Welcome to WorkSphere</h1>
+        <p className="login-copy">
+          Sign in to continue to your organization workspace.
+        </p>
+        <form className="login-form" onSubmit={submit}>
+          <label htmlFor="email">Work email address</label>
+          <input
+            autoComplete="username"
+            id="email"
+            name="email"
+            onChange={(event) => setEmail(event.target.value)}
+            placeholder="you@company.com"
+            required
+            type="email"
+            value={email}
+          />
+          <label htmlFor="password">Password</label>
+          <input
+            autoComplete="current-password"
+            id="password"
+            name="password"
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Enter your password"
+            required
+            type="password"
+            value={password}
+          />
+          {error && (
+            <p className="form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button
+            className="button button-primary login-submit"
+            disabled={submitting}
+            type="submit"
+          >
+            {submitting ? "Signing in…" : "Continue"}
+            <span aria-hidden="true">→</span>
+          </button>
+        </form>
+        <p className="login-help">
+          Demo access uses accounts created by the local seed script.
+        </p>
+        <div className="login-footer">
+          Protected by WorkSphere session security
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function BrandMark() {
+  return (
+    <span aria-hidden="true" className="brand-mark">
+      W
+    </span>
+  );
+}
+
+function NavButton({
+  children,
+  active = false,
+  disabled = false,
+  onClick,
+}: {
+  children: React.ReactNode;
+  active?: boolean;
+  disabled?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      aria-current={active ? "page" : undefined}
+      className={`nav-item${active ? " active" : ""}`}
+      disabled={disabled}
+      onClick={onClick}
+      title={
+        disabled ? "This screen is planned but not available yet." : undefined
+      }
+      type="button"
+    >
+      {children}
+    </button>
+  );
+}
+
+function Dashboard({
+  user,
+  view,
+  organizations,
+  organizationId,
+  dashboard,
+  projects,
+  boardTasks,
+  boardProjectId,
+  assignedTasks,
+  taskSummary,
+  loading,
+  projectsLoading,
+  tasksLoading,
+  boardLoading,
+  canCreateProject,
+  onOpenProjects,
+  onOpenTasks,
+  onOpenBoard,
+  onOpenTaskList,
+  onSelectBoardProject,
+  onBulkUpdateTasks,
+  onGoOverview,
+  onSelectOrganization,
+  onLogout,
+  onCreateTask,
+  onCreateProject,
+  onUpdateTask,
+}: {
+  user: AuthUser;
+  view: WorkspaceView;
+  organizations: Organization[];
+  organizationId: string;
+  dashboard: DashboardData;
+  projects: ProjectRecord[];
+  boardTasks: BoardTask[];
+  boardProjectId: string;
+  assignedTasks: AssignedTask[];
+  taskSummary: MyTasksData["summary"];
+  loading: boolean;
+  projectsLoading: boolean;
+  tasksLoading: boolean;
+  boardLoading: boolean;
+  canCreateProject: boolean;
+  onOpenProjects: () => Promise<void>;
+  onOpenTasks: () => Promise<void>;
+  onOpenBoard: () => Promise<void>;
+  onOpenTaskList: () => Promise<void>;
+  onSelectBoardProject: (projectId: string) => Promise<void>;
+  onBulkUpdateTasks: (
+    tasks: { id: string; expectedVersion: number }[],
+    status: string,
+  ) => Promise<void>;
+  onGoOverview: () => void;
+  onSelectOrganization: (organizationId: string) => void;
+  onLogout: () => void;
+  onCreateTask: (
+    projectId: string,
+    title: string,
+    priority: string,
+    dueDate?: string,
+  ) => Promise<void>;
+  onCreateProject: (data: {
+    name: string;
+    description?: string;
+    startDate?: string;
+    dueDate?: string;
+  }) => Promise<void>;
+  onUpdateTask: (task: TaskUpdateTarget, status: string) => Promise<void>;
+}) {
+  const [query, setQuery] = useState("");
+  const [onlyOverdue, setOnlyOverdue] = useState(false);
+  const [showTaskForm, setShowTaskForm] = useState(false);
+  const [showProjectForm, setShowProjectForm] = useState(false);
+  const [projectName, setProjectName] = useState("");
+  const [projectDescription, setProjectDescription] = useState("");
+  const [projectStartDate, setProjectStartDate] = useState("");
+  const [projectDueDate, setProjectDueDate] = useState("");
+  const [projectStatusFilter, setProjectStatusFilter] = useState("ALL");
+  const [taskListFilter, setTaskListFilter] = useState("ALL");
+  const [boardPriorityFilter, setBoardPriorityFilter] = useState("ALL");
+  const [taskTableStatusFilter, setTaskTableStatusFilter] = useState("ALL");
+  const [taskTablePriorityFilter, setTaskTablePriorityFilter] = useState("ALL");
+  const [taskTableSort, setTaskTableSort] = useState<{
+    field: TaskListSortField;
+    direction: "asc" | "desc";
+  }>({ field: "dueDate", direction: "asc" });
+  const [taskTablePage, setTaskTablePage] = useState(1);
+  const [taskTablePageSize, setTaskTablePageSize] = useState(10);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
+  const [bulkTaskStatus, setBulkTaskStatus] = useState("IN_PROGRESS");
+  const [bulkUpdating, setBulkUpdating] = useState(false);
+  const [projectSubmitting, setProjectSubmitting] = useState(false);
+  const [projectError, setProjectError] = useState("");
+  const [taskTitle, setTaskTitle] = useState("");
+  const [taskProjectId, setTaskProjectId] = useState(
+    dashboard.projectProgress[0]?.id ?? "",
+  );
+  const [taskPriority, setTaskPriority] = useState("NORMAL");
+  const [taskDueDate, setTaskDueDate] = useState("");
+  const [taskSubmitting, setTaskSubmitting] = useState(false);
+  const [taskError, setTaskError] = useState("");
+  const role =
+    organizations.find((organization) => organization.id === organizationId)
+      ?.role ?? "TEAM_MEMBER";
+  const today = new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    month: "long",
+    day: "numeric",
+  }).format(new Date());
+
+  const filteredTasks = useMemo(() => {
+    let tasks = dashboard.recentTasks;
+    if (onlyOverdue) {
+      const now = new Date();
+      tasks = tasks.filter(
+        (task) =>
+          task.status !== "DONE" &&
+          task.dueDate &&
+          new Date(task.dueDate) < now,
+      );
+    }
+    const normalizedQuery = query.trim().toLowerCase();
+    if (normalizedQuery) {
+      tasks = tasks.filter((task) =>
+        `${task.title} ${task.project.name} ${task.assignee?.name ?? ""}`
+          .toLowerCase()
+          .includes(normalizedQuery),
+      );
+    }
+    return tasks;
+  }, [dashboard.recentTasks, onlyOverdue, query]);
+
+  const filteredDashboardProjects = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return dashboard.recentProjects.filter(
+      (project) =>
+        !normalizedQuery ||
+        `${project.name} ${project.ownerName}`
+          .toLowerCase()
+          .includes(normalizedQuery),
+    );
+  }, [dashboard.recentProjects, query]);
+
+  const filteredProjects = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return projects.filter(
+      (project) =>
+        (projectStatusFilter === "ALL" ||
+          project.status === projectStatusFilter) &&
+        (!normalizedQuery ||
+          `${project.name} ${project.ownerName} ${project.description ?? ""}`
+            .toLowerCase()
+            .includes(normalizedQuery)),
+    );
+  }, [projects, projectStatusFilter, query]);
+
+  const filteredAssignedTasks = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return assignedTasks.filter((task) => {
+      const queryMatches =
+        !normalizedQuery ||
+        `${task.title} ${task.project.name}`
+          .toLowerCase()
+          .includes(normalizedQuery);
+      if (!queryMatches) return false;
+      if (taskListFilter === "OVERDUE")
+        return isOverdue(task.dueDate) && task.status !== "DONE";
+      if (taskListFilter === "DUE_TODAY")
+        return isDueToday(task.dueDate) && task.status !== "DONE";
+      if (taskListFilter === "UPCOMING")
+        return isUpcoming(task.dueDate) && task.status !== "DONE";
+      if (taskListFilter === "IN_PROGRESS")
+        return ["IN_PROGRESS", "IN_REVIEW", "BLOCKED"].includes(task.status);
+      if (taskListFilter === "COMPLETED") return task.status === "DONE";
+      if (taskListFilter === "TODO") return task.status === "TODO";
+      return true;
+    });
+  }, [assignedTasks, query, taskListFilter]);
+
+  const filteredBoardTasks = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return boardTasks.filter(
+      (task) =>
+        (boardPriorityFilter === "ALL" ||
+          task.priority === boardPriorityFilter) &&
+        (!normalizedQuery ||
+          `${task.title} ${task.description ?? ""} ${task.assignee?.name ?? ""}`
+            .toLowerCase()
+            .includes(normalizedQuery)),
+    );
+  }, [boardPriorityFilter, boardTasks, query]);
+
+  const filteredTaskTableRows = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    const rows = boardTasks.filter(
+      (task) =>
+        (taskTableStatusFilter === "ALL" ||
+          task.status === taskTableStatusFilter) &&
+        (taskTablePriorityFilter === "ALL" ||
+          task.priority === taskTablePriorityFilter) &&
+        (!normalizedQuery ||
+          `${task.title} ${task.description ?? ""} ${task.assignee?.name ?? ""}`
+            .toLowerCase()
+            .includes(normalizedQuery)),
+    );
+    const priorityOrder: Record<string, number> = {
+      LOW: 1,
+      NORMAL: 2,
+      HIGH: 3,
+      URGENT: 4,
+    };
+    rows.sort((left, right) => {
+      let comparison = 0;
+      switch (taskTableSort.field) {
+        case "title":
+          comparison = left.title.localeCompare(right.title);
+          break;
+        case "assignee":
+          comparison = (left.assignee?.name ?? "Unassigned").localeCompare(
+            right.assignee?.name ?? "Unassigned",
+          );
+          break;
+        case "dueDate":
+          comparison = (left.dueDate ?? "9999").localeCompare(
+            right.dueDate ?? "9999",
+          );
+          break;
+        case "priority":
+          comparison =
+            priorityOrder[left.priority] - priorityOrder[right.priority];
+          break;
+        case "status":
+          comparison = statusLabel(left.status).localeCompare(
+            statusLabel(right.status),
+          );
+          break;
+      }
+      return taskTableSort.direction === "asc" ? comparison : -comparison;
+    });
+    return rows;
+  }, [
+    boardTasks,
+    query,
+    taskTablePriorityFilter,
+    taskTableSort,
+    taskTableStatusFilter,
+  ]);
+  const taskTablePageCount = Math.max(
+    1,
+    Math.ceil(filteredTaskTableRows.length / taskTablePageSize),
+  );
+  const displayedTaskPage = Math.min(taskTablePage, taskTablePageCount);
+  const paginatedTaskRows = filteredTaskTableRows.slice(
+    (displayedTaskPage - 1) * taskTablePageSize,
+    displayedTaskPage * taskTablePageSize,
+  );
+  const selectablePageRows = paginatedTaskRows.filter((task) => task.canUpdate);
+  const selectedRows = boardTasks.filter((task) =>
+    selectedTaskIds.includes(task.id),
+  );
+
+  const projectCounts = useMemo(
+    () => ({
+      active: projects.filter((project) => project.status === "ACTIVE").length,
+      planning: projects.filter((project) => project.status === "PLANNING")
+        .length,
+      completed: projects.filter((project) => project.status === "COMPLETED")
+        .length,
+    }),
+    [projects],
+  );
+
+  const completedCount =
+    dashboard.taskDistribution.find((item) => item.status === "DONE")?.count ??
+    0;
+  const inProgressCount = dashboard.taskDistribution
+    .filter((item) =>
+      ["IN_PROGRESS", "IN_REVIEW", "BLOCKED"].includes(item.status),
+    )
+    .reduce((sum, item) => sum + item.count, 0);
+  const todoCount =
+    dashboard.taskDistribution.find((item) => item.status === "TODO")?.count ??
+    0;
+  const total = Math.max(dashboard.summary.totalTasks, 1);
+  const completedStop = (completedCount / total) * 100;
+  const inProgressStop = completedStop + (inProgressCount / total) * 100;
+  const todoStop = inProgressStop + (todoCount / total) * 100;
+  const chartStyle = {
+    background: `conic-gradient(#5b59e8 0% ${completedStop}%, #49b89a ${completedStop}% ${inProgressStop}%, #f0ad4e ${inProgressStop}% ${todoStop}%, #d9deea ${todoStop}% 100%)`,
+  };
+
+  async function submitTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTaskSubmitting(true);
+    setTaskError("");
+    try {
+      await onCreateTask(
+        taskProjectId,
+        taskTitle,
+        taskPriority,
+        taskDueDate || undefined,
+      );
+      setTaskTitle("");
+      setTaskDueDate("");
+      setShowTaskForm(false);
+    } catch (cause) {
+      setTaskError(
+        cause instanceof Error ? cause.message : "Task could not be created.",
+      );
+    } finally {
+      setTaskSubmitting(false);
+    }
+  }
+
+  async function submitProject(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setProjectSubmitting(true);
+    setProjectError("");
+    try {
+      await onCreateProject({
+        name: projectName,
+        description: projectDescription || undefined,
+        startDate: projectStartDate || undefined,
+        dueDate: projectDueDate || undefined,
+      });
+      setProjectName("");
+      setProjectDescription("");
+      setProjectStartDate("");
+      setProjectDueDate("");
+      setShowProjectForm(false);
+    } catch (cause) {
+      setProjectError(
+        cause instanceof Error
+          ? cause.message
+          : "Project could not be created.",
+      );
+    } finally {
+      setProjectSubmitting(false);
+    }
+  }
+
+  async function changeTaskStatus(task: TaskUpdateTarget, status: string) {
+    try {
+      await onUpdateTask(task, status);
+      setSelectedTaskIds((selected) =>
+        selected.filter((taskId) => taskId !== task.id),
+      );
+    } catch (cause) {
+      window.alert(
+        cause instanceof Error
+          ? cause.message
+          : "Task status could not be changed.",
+      );
+    }
+  }
+
+  function toggleTaskSort(field: TaskListSortField) {
+    setTaskTableSort((current) => ({
+      field,
+      direction:
+        current.field === field && current.direction === "asc" ? "desc" : "asc",
+    }));
+    setTaskTablePage(1);
+  }
+
+  async function applyBulkTaskStatus() {
+    if (!selectedRows.length) return;
+    setBulkUpdating(true);
+    try {
+      await onBulkUpdateTasks(
+        selectedRows.map(({ id, version }) => ({
+          id,
+          expectedVersion: version,
+        })),
+        bulkTaskStatus,
+      );
+      setSelectedTaskIds([]);
+    } catch (cause) {
+      window.alert(
+        cause instanceof Error
+          ? cause.message
+          : "The selected tasks could not be updated.",
+      );
+    } finally {
+      setBulkUpdating(false);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar" aria-label="Main navigation">
+        <a className="brand" href="#overview" aria-label="WorkSphere home">
+          <BrandMark />
+          <span className="brand-name">
+            WorkSphere<small>WORKSPACE OS</small>
+          </span>
+        </a>
+
+        <label className="workspace-switcher" htmlFor="workspace-select">
+          <span className="workspace-avatar">
+            {initials(dashboard.organization.name).slice(0, 2)}
+          </span>
+          <span className="workspace-copy">
+            <strong>{dashboard.organization.name}</strong>
+            <small>Organization workspace</small>
+          </span>
+          <select
+            aria-label="Select organization"
+            id="workspace-select"
+            onChange={(event) => onSelectOrganization(event.target.value)}
+            value={organizationId}
+          >
+            {organizations.map((organization) => (
+              <option key={organization.id} value={organization.id}>
+                {organization.name}
+              </option>
+            ))}
+          </select>
+          <span className="workspace-chevron" aria-hidden="true">
+            ⌄
+          </span>
+        </label>
+
+        <nav className="nav-groups">
+          <div className="nav-group">
+            <span className="nav-label">Workspace</span>
+            <NavButton active={view === "overview"} onClick={onGoOverview}>
+              <span className="nav-icon">▦</span>Overview
+            </NavButton>
+            <NavButton
+              active={view === "projects"}
+              onClick={() => void onOpenProjects()}
+            >
+              <span className="nav-icon">▣</span>Projects
+            </NavButton>
+            <NavButton
+              active={view === "tasks"}
+              onClick={() => void onOpenTasks()}
+            >
+              <span className="nav-icon">◉</span>My work
+            </NavButton>
+            <NavButton
+              active={view === "board"}
+              onClick={() => void onOpenBoard()}
+            >
+              <span className="nav-icon">☷</span>Task board
+            </NavButton>
+            <NavButton disabled>
+              <span className="nav-icon">▤</span>Calendar
+            </NavButton>
+          </div>
+          <div className="nav-group">
+            <span className="nav-label">Plan</span>
+            <NavButton
+              active={view === "list"}
+              onClick={() => void onOpenTaskList()}
+            >
+              <span className="nav-icon">☰</span>Tasks
+            </NavButton>
+            <NavButton disabled>
+              <span className="nav-icon">◇</span>Milestones
+            </NavButton>
+          </div>
+          <div className="nav-group">
+            <span className="nav-label">People</span>
+            <NavButton disabled>
+              <span className="nav-icon">♙</span>Teams
+            </NavButton>
+            <NavButton disabled>
+              <span className="nav-icon">♧</span>Members
+            </NavButton>
+          </div>
+          <div className="nav-group">
+            <span className="nav-label">Manage</span>
+            <NavButton disabled>
+              <span className="nav-icon">◷</span>Activity
+            </NavButton>
+            <NavButton disabled>
+              <span className="nav-icon">ϟ</span>Automations
+            </NavButton>
+            <NavButton disabled>
+              <span className="nav-icon">▥</span>Analytics
+            </NavButton>
+          </div>
+        </nav>
+
+        <div className="sidebar-bottom">
+          <div className="assistant-card">
+            <strong>
+              <span>✦</span> WorkSphere AI
+            </strong>
+            <p>
+              Get a quick summary of your team&apos;s progress and priorities.
+            </p>
+            <button disabled type="button">
+              Explore assistant
+            </button>
+          </div>
+          <button
+            className="profile"
+            onClick={onLogout}
+            title="Sign out"
+            type="button"
+          >
+            <span className="avatar avatar-user">{initials(user.name)}</span>
+            <span className="profile-copy">
+              <strong>{user.name}</strong>
+              <small>{displayRole(role)}</small>
+            </span>
+            <span className="profile-menu" aria-hidden="true">
+              ↪
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-panel" id="overview">
+        <header className="topbar">
+          <div className="breadcrumb">
+            <span>{dashboard.organization.name}</span>
+            <span aria-hidden="true">›</span>
+            <strong>
+              {view === "projects"
+                ? "Projects"
+                : view === "board"
+                  ? "Task board"
+                  : view === "list"
+                    ? "Tasks"
+                    : view === "tasks"
+                      ? "My tasks"
+                      : "Overview"}
+            </strong>
+          </div>
+          <div className="topbar-actions">
+            <label className="search-box">
+              <span aria-hidden="true">⌕</span>
+              <input
+                aria-label="Search workspace"
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search anything..."
+                value={query}
+              />
+            </label>
+            <span className="role-label">{displayRole(role)}</span>
+            <button
+              aria-label="Sign out"
+              className="top-avatar"
+              onClick={onLogout}
+              type="button"
+            >
+              {initials(user.name)}
+            </button>
+          </div>
+        </header>
+
+        <div className="dashboard-content">
+          {loading && (
+            <div className="refresh-line" role="status">
+              Refreshing workspace data…
+            </div>
+          )}
+          <div className="welcome-row">
+            <div>
+              <div className="date-chip">
+                <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
+                {view === "projects"
+                  ? "PORTFOLIO"
+                  : view === "board"
+                    ? "TASK BOARD"
+                    : view === "list"
+                      ? "TASK LIST"
+                      : view === "tasks"
+                        ? "MY WORK"
+                        : "OVERVIEW"}
+              </div>
+              <h1>
+                {view === "projects" ? (
+                  "Project portfolio"
+                ) : view === "board" ? (
+                  "Task board"
+                ) : view === "list" ? (
+                  "Tasks"
+                ) : view === "tasks" ? (
+                  "My work"
+                ) : (
+                  <>
+                    Here&apos;s your overview <span aria-hidden="true">✦</span>
+                  </>
+                )}
+              </h1>
+              <p className="welcome-copy">
+                {view === "projects"
+                  ? "Manage project status, owners, timelines and delivery progress."
+                  : view === "board"
+                    ? "Plan and move project work through each stage."
+                    : view === "list"
+                      ? "Sort, filter, and update tasks across your project."
+                      : view === "tasks"
+                        ? "Your assigned work, due dates and current priorities."
+                        : "Here&apos;s what&apos;s happening across your workspace today."}
+              </p>
+            </div>
+            {view === "projects" ? (
+              <div className="welcome-actions">
+                {canCreateProject && (
+                  <button
+                    className="button button-primary"
+                    onClick={() => setShowProjectForm(true)}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> New project
+                  </button>
+                )}
+              </div>
+            ) : view === "board" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {filteredBoardTasks.length} tasks on this board
+                </span>
+                {canCreateProject && (
+                  <button
+                    className="button button-primary"
+                    onClick={() => {
+                      setTaskProjectId(boardProjectId);
+                      setShowTaskForm(true);
+                    }}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> Create task
+                  </button>
+                )}
+              </div>
+            ) : view === "list" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {filteredTaskTableRows.length} tasks
+                </span>
+                {canCreateProject && (
+                  <button
+                    className="button button-primary"
+                    onClick={() => {
+                      setTaskProjectId(boardProjectId);
+                      setShowTaskForm(true);
+                    }}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> Create task
+                  </button>
+                )}
+              </div>
+            ) : view === "tasks" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {taskSummary.total} assigned tasks
+                </span>
+              </div>
+            ) : (
+              <div className="welcome-actions">
+                <button
+                  className={`button button-secondary${onlyOverdue ? " filter-active" : ""}`}
+                  onClick={() => setOnlyOverdue((value) => !value)}
+                  type="button"
+                  aria-pressed={onlyOverdue}
+                >
+                  Filter
+                </button>
+                <button
+                  className="button button-primary"
+                  onClick={() => setShowTaskForm(true)}
+                  type="button"
+                >
+                  <span aria-hidden="true">＋</span> Create new
+                </button>
+              </div>
+            )}
+          </div>
+
+          {view === "overview" ? (
+            <>
+              <section className="stats-grid" aria-label="Workspace summary">
+                <article className="stat-card">
+                  <div className="stat-topline">
+                    <span>Active projects</span>
+                    <span className="stat-icon icon-projects">▣</span>
+                  </div>
+                  <strong className="stat-value">
+                    {dashboard.summary.activeProjects}
+                  </strong>
+                  <span className="stat-note">
+                    {dashboard.summary.totalProjects} total projects
+                  </span>
+                </article>
+                <article className="stat-card">
+                  <div className="stat-topline">
+                    <span>Tasks completed</span>
+                    <span className="stat-icon icon-complete">✓</span>
+                  </div>
+                  <strong className="stat-value">
+                    {dashboard.summary.completedTasks}
+                  </strong>
+                  <span className="stat-note">
+                    {dashboard.summary.completedThisWeek} completed this week
+                  </span>
+                </article>
+                <article className="stat-card">
+                  <div className="stat-topline">
+                    <span>Team members</span>
+                    <span className="stat-icon icon-members">♙</span>
+                  </div>
+                  <strong className="stat-value">
+                    {dashboard.summary.teamMembers}
+                  </strong>
+                  <span className="stat-note">Active in this workspace</span>
+                </article>
+                <article className="stat-card">
+                  <div className="stat-topline">
+                    <span>Overdue tasks</span>
+                    <span className="stat-icon icon-overdue">◷</span>
+                  </div>
+                  <strong className="stat-value">
+                    {dashboard.summary.overdueTasks.toString().padStart(2, "0")}
+                  </strong>
+                  <span className="stat-note">Needs attention</span>
+                </article>
+              </section>
+
+              <div className="content-grid">
+                <section className="panel progress-panel" id="projects">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Project progress</h2>
+                      <p>Track progress across your active projects</p>
+                    </div>
+                    <button
+                      className="text-link"
+                      onClick={() => void onOpenProjects()}
+                      type="button"
+                    >
+                      View all <span aria-hidden="true">↗</span>
+                    </button>
+                  </div>
+                  {dashboard.projectProgress.length ? (
+                    <div className="progress-list">
+                      {dashboard.projectProgress.map((project, index) => (
+                        <article className="progress-item" key={project.id}>
+                          <span
+                            className={`project-initial project-color-${index % 3}`}
+                          >
+                            {initials(project.name).slice(0, 3) || "PRJ"}
+                          </span>
+                          <div className="progress-main">
+                            <div className="progress-title">
+                              <strong>{project.name}</strong>
+                              <b>{project.progress}%</b>
+                            </div>
+                            <div className="progress-meta">
+                              <span>
+                                {project.completedTasks}/{project.totalTasks}{" "}
+                                tasks completed
+                              </span>
+                              <span>
+                                {project.dueDate
+                                  ? `Due ${dateLabel(project.dueDate)}`
+                                  : statusLabel(project.status)}
+                              </span>
+                            </div>
+                            <div
+                              aria-label={`${project.progress}% complete`}
+                              className="progress-track"
+                            >
+                              <span style={{ width: `${project.progress}%` }} />
+                            </div>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <EmptyState
+                      title="No projects yet"
+                      detail="Projects you can access will appear here."
+                    />
+                  )}
+                </section>
+
+                <section className="panel task-overview-panel">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Task overview</h2>
+                      <p>Current task distribution</p>
+                    </div>
+                    <span className="panel-kicker">
+                      {dashboard.summary.totalTasks} total
+                    </span>
+                  </div>
+                  <div className="donut-layout">
+                    <div
+                      aria-label={`Task status chart: ${dashboard.summary.totalTasks} tasks`}
+                      className="donut-chart"
+                      style={chartStyle}
+                    >
+                      <div className="donut-center">
+                        <strong>{dashboard.summary.totalTasks}</strong>
+                        <span>Total tasks</span>
+                      </div>
+                    </div>
+                    <div className="chart-legend">
+                      <LegendRow
+                        label="Completed"
+                        color="green"
+                        count={completedCount}
+                      />
+                      <LegendRow
+                        label="In progress"
+                        color="purple"
+                        count={inProgressCount}
+                      />
+                      <LegendRow
+                        label="To do"
+                        color="orange"
+                        count={todoCount}
+                      />
+                      <LegendRow
+                        label="Overdue"
+                        color="slate"
+                        count={dashboard.summary.overdueTasks}
+                      />
+                    </div>
+                  </div>
+                </section>
+              </div>
+
+              <div className="content-grid lower-grid">
+                <section
+                  className="panel recent-projects-panel"
+                  id="recent-projects"
+                >
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Recent projects</h2>
+                      <p>Your team&apos;s latest work</p>
+                    </div>
+                    <span className="panel-kicker">
+                      {dashboard.summary.totalProjects} total
+                    </span>
+                  </div>
+                  {filteredDashboardProjects.length ? (
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Project</th>
+                            <th>Owner</th>
+                            <th>Progress</th>
+                            <th>Status</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredDashboardProjects.map((project) => (
+                            <tr key={project.id}>
+                              <td>
+                                <strong>{project.name}</strong>
+                                <small>{project.totalTasks} tasks</small>
+                              </td>
+                              <td>{project.ownerName}</td>
+                              <td>
+                                <div className="table-progress">
+                                  <span>{project.progress}%</span>
+                                  <i>
+                                    <b
+                                      style={{ width: `${project.progress}%` }}
+                                    />
+                                  </i>
+                                </div>
+                              </td>
+                              <td>
+                                <span
+                                  className={`status-badge ${statusTone(project.status)}`}
+                                >
+                                  {statusLabel(project.status)}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <EmptyState
+                      title="No matching projects"
+                      detail="Try a different search, or create a task in an available project."
+                    />
+                  )}
+                </section>
+
+                <section className="panel activity-panel" id="activity">
+                  <div className="panel-heading">
+                    <div>
+                      <h2>Recent activity</h2>
+                      <p>Latest workspace updates</p>
+                    </div>
+                    <span className="panel-kicker">
+                      Live from activity history
+                    </span>
+                  </div>
+                  {dashboard.recentActivity.length ? (
+                    <div className="activity-list">
+                      {dashboard.recentActivity.map((item, index) => (
+                        <article className="activity-item" key={item.id}>
+                          <span
+                            className={`avatar activity-avatar avatar-tone-${index % 3}`}
+                          >
+                            {initials(item.actorName)}
+                          </span>
+                          <p>
+                            <strong>{item.actorName}</strong>{" "}
+                            {activityText(item)}{" "}
+                            <b>{item.taskTitle ?? item.projectName}</b>
+                            <span className="activity-time">
+                              {relativeTime(item.createdAt)}
+                            </span>
+                          </p>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <EmptyState
+                      title="Nothing new yet"
+                      detail="Project and task updates will show here."
+                    />
+                  )}
+                </section>
+              </div>
+
+              <section className="panel tasks-panel" id="my-work">
+                <div className="panel-heading">
+                  <div>
+                    <h2>Recent tasks</h2>
+                    <p>Update task status without leaving your overview.</p>
+                  </div>
+                  <span className="panel-kicker">
+                    Showing {filteredTasks.length}
+                  </span>
+                </div>
+                {filteredTasks.length ? (
+                  <div className="table-scroll">
+                    <table className="data-table task-data-table">
+                      <thead>
+                        <tr>
+                          <th>Task</th>
+                          <th>Project</th>
+                          <th>Assignee</th>
+                          <th>Due date</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredTasks.map((task) => (
+                          <tr key={task.id}>
+                            <td>
+                              <strong>{task.title}</strong>
+                              <small>
+                                {task.priority.toLowerCase()} priority
+                              </small>
+                            </td>
+                            <td>{task.project.name}</td>
+                            <td>{task.assignee?.name ?? "Unassigned"}</td>
+                            <td>{dateLabel(task.dueDate)}</td>
+                            <td>
+                              <label className="status-select-label">
+                                <span
+                                  className={`status-dot ${statusTone(task.status)}`}
+                                />
+                                <select
+                                  aria-label={`Change status for ${task.title}`}
+                                  onChange={(event) =>
+                                    void changeTaskStatus(
+                                      task,
+                                      event.target.value,
+                                    )
+                                  }
+                                  value={task.status}
+                                >
+                                  <option value="TODO">To do</option>
+                                  <option value="IN_PROGRESS">
+                                    In progress
+                                  </option>
+                                  <option value="IN_REVIEW">In review</option>
+                                  <option value="BLOCKED">Blocked</option>
+                                  <option value="DONE">Completed</option>
+                                </select>
+                              </label>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <EmptyState
+                    title={
+                      query || onlyOverdue
+                        ? "No tasks match these filters"
+                        : "No tasks yet"
+                    }
+                    detail="Create a task from one of your accessible projects to get started."
+                  />
+                )}
+              </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "projects" ? (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="Project portfolio summary"
+              >
+                <PortfolioStat
+                  label="All projects"
+                  count={projects.length}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Active"
+                  count={projectCounts.active}
+                  tone="green"
+                />
+                <PortfolioStat
+                  label="Planning"
+                  count={projectCounts.planning}
+                  tone="blue"
+                />
+                <PortfolioStat
+                  label="Completed"
+                  count={projectCounts.completed}
+                  tone="amber"
+                />
+              </section>
+
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>All projects</h2>
+                    <p>
+                      Projects you’re authorized to view in this organization.
+                    </p>
+                  </div>
+                  <div className="portfolio-controls">
+                    <label className="project-filter-label">
+                      <span className="visually-hidden">
+                        Filter by project status
+                      </span>
+                      <select
+                        onChange={(event) =>
+                          setProjectStatusFilter(event.target.value)
+                        }
+                        value={projectStatusFilter}
+                      >
+                        <option value="ALL">All statuses</option>
+                        <option value="PLANNING">Planning</option>
+                        <option value="ACTIVE">Active</option>
+                        <option value="ON_HOLD">On hold</option>
+                        <option value="COMPLETED">Completed</option>
+                        <option value="ARCHIVED">Archived</option>
+                      </select>
+                    </label>
+                    <span className="panel-kicker">
+                      {filteredProjects.length} shown
+                    </span>
+                  </div>
+                </div>
+                {projectsLoading ? (
+                  <div className="portfolio-loading" role="status">
+                    Loading projects…
+                  </div>
+                ) : filteredProjects.length ? (
+                  <div className="table-scroll">
+                    <table className="data-table portfolio-table">
+                      <thead>
+                        <tr>
+                          <th>Project</th>
+                          <th>Owner</th>
+                          <th>Timeline</th>
+                          <th>Progress</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredProjects.map((project, index) => (
+                          <tr key={project.id}>
+                            <td>
+                              <div className="portfolio-project-cell">
+                                <span
+                                  className={`project-initial project-color-${index % 3}`}
+                                >
+                                  {initials(project.name).slice(0, 3) || "PRJ"}
+                                </span>
+                                <span>
+                                  <strong>{project.name}</strong>
+                                  <small>
+                                    {project.description ||
+                                      `${project.totalTasks} tasks`}
+                                  </small>
+                                </span>
+                              </div>
+                            </td>
+                            <td>{project.ownerName}</td>
+                            <td>
+                              <span className="timeline-dates">
+                                {dateLabel(project.startDate, "Not set")}
+                                <span aria-hidden="true">→</span>
+                                {dateLabel(project.dueDate)}
+                              </span>
+                            </td>
+                            <td>
+                              <div className="table-progress">
+                                <span>{project.progress}%</span>
+                                <i>
+                                  <b
+                                    style={{ width: `${project.progress}%` }}
+                                  />
+                                </i>
+                              </div>
+                              <small className="progress-caption">
+                                {project.completedTasks} of {project.totalTasks}{" "}
+                                tasks complete
+                              </small>
+                            </td>
+                            <td>
+                              <span
+                                className={`status-badge ${statusTone(project.status)}`}
+                              >
+                                {statusLabel(project.status)}
+                              </span>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <EmptyState
+                    title={
+                      query || projectStatusFilter !== "ALL"
+                        ? "No matching projects"
+                        : "No projects yet"
+                    }
+                    detail={
+                      query || projectStatusFilter !== "ALL"
+                        ? "Try changing your search or status filter."
+                        : canCreateProject
+                          ? "Create a project to give your team a shared place to plan and deliver work."
+                          : "Projects you can access will appear here."
+                    }
+                  />
+                )}
+              </section>
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "board" ? (
+            <>
+              <section
+                className="panel board-toolbar"
+                aria-label="Task board filters"
+              >
+                <div>
+                  <label className="board-filter-label" htmlFor="board-project">
+                    Project
+                  </label>
+                  <select
+                    id="board-project"
+                    onChange={(event) =>
+                      void onSelectBoardProject(event.target.value)
+                    }
+                    value={boardProjectId}
+                  >
+                    {projects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    className="board-filter-label"
+                    htmlFor="board-priority"
+                  >
+                    Priority
+                  </label>
+                  <select
+                    id="board-priority"
+                    onChange={(event) =>
+                      setBoardPriorityFilter(event.target.value)
+                    }
+                    value={boardPriorityFilter}
+                  >
+                    <option value="ALL">All priorities</option>
+                    <option value="URGENT">Urgent</option>
+                    <option value="HIGH">High</option>
+                    <option value="NORMAL">Normal</option>
+                    <option value="LOW">Low</option>
+                  </select>
+                </div>
+                <span className="board-filter-note">
+                  Drag a card to update its status
+                </span>
+              </section>
+
+              {boardLoading ? (
+                <div className="panel portfolio-loading" role="status">
+                  Loading project tasks…
+                </div>
+              ) : !projects.length ? (
+                <section className="panel">
+                  <EmptyState
+                    title="No projects available"
+                    detail="Projects you can access will appear here."
+                  />
+                </section>
+              ) : (
+                <section className="kanban-board" aria-label="Tasks by status">
+                  {taskStatuses.map((status) => {
+                    const columnTasks = filteredBoardTasks.filter(
+                      (task) => task.status === status,
+                    );
+                    return (
+                      <section
+                        aria-label={`${statusLabel(status)} tasks`}
+                        className={`kanban-column kanban-${status.toLowerCase()}`}
+                        key={status}
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={(event) => {
+                          event.preventDefault();
+                          const draggedTask = boardTasks.find(
+                            (task) =>
+                              task.id ===
+                              event.dataTransfer.getData("text/plain"),
+                          );
+                          if (
+                            draggedTask?.canUpdate &&
+                            draggedTask.status !== status
+                          ) {
+                            void changeTaskStatus(draggedTask, status);
+                          }
+                        }}
+                      >
+                        <header className="kanban-column-heading">
+                          <span
+                            className={`kanban-status-dot ${statusTone(status)}`}
+                          />
+                          <h2>{statusLabel(status)}</h2>
+                          <span className="kanban-count">
+                            {columnTasks.length}
+                          </span>
+                        </header>
+                        <div className="kanban-card-list">
+                          {columnTasks.length ? (
+                            columnTasks.map((task) => (
+                              <article
+                                className={`kanban-card${task.canUpdate ? " is-draggable" : ""}`}
+                                draggable={task.canUpdate}
+                                key={task.id}
+                                onDragStart={(event) => {
+                                  event.dataTransfer.setData(
+                                    "text/plain",
+                                    task.id,
+                                  );
+                                  event.dataTransfer.effectAllowed = "move";
+                                }}
+                              >
+                                <div className="kanban-card-topline">
+                                  <span
+                                    className={`priority-badge priority-${task.priority.toLowerCase()}`}
+                                  >
+                                    {displayRole(task.priority)}
+                                  </span>
+                                  <span
+                                    className="kanban-card-project"
+                                    title={task.project.name}
+                                  >
+                                    {task.project.name}
+                                  </span>
+                                </div>
+                                <h3>{task.title}</h3>
+                                {task.description && (
+                                  <p className="kanban-card-description">
+                                    {task.description}
+                                  </p>
+                                )}
+                                <div className="kanban-card-footer">
+                                  <span
+                                    className={`kanban-due${isOverdue(task.dueDate) && task.status !== "DONE" ? " overdue-date" : ""}`}
+                                  >
+                                    <span aria-hidden="true">◷</span>{" "}
+                                    {task.dueDate
+                                      ? dateLabel(task.dueDate)
+                                      : "No due date"}
+                                  </span>
+                                  <div className="kanban-card-meta">
+                                    {(task._count.children > 0 ||
+                                      task._count.comments > 0) && (
+                                      <span
+                                        title={`${task._count.children} subtasks, ${task._count.comments} comments`}
+                                      >
+                                        ▤{" "}
+                                        {task._count.children +
+                                          task._count.comments}
+                                      </span>
+                                    )}
+                                    <span
+                                      className="kanban-assignee"
+                                      title={
+                                        task.assignee?.name ?? "Unassigned"
+                                      }
+                                    >
+                                      {task.assignee
+                                        ? initials(task.assignee.name)
+                                        : "—"}
+                                    </span>
+                                  </div>
+                                </div>
+                                {task.canUpdate && (
+                                  <label className="kanban-status-control">
+                                    <span className="visually-hidden">
+                                      Move {task.title} to
+                                    </span>
+                                    <select
+                                      aria-label={`Move ${task.title} to another status`}
+                                      onChange={(event) =>
+                                        void changeTaskStatus(
+                                          task,
+                                          event.target.value,
+                                        )
+                                      }
+                                      value={task.status}
+                                    >
+                                      {taskStatuses.map((option) => (
+                                        <option key={option} value={option}>
+                                          {statusLabel(option)}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                )}
+                              </article>
+                            ))
+                          ) : (
+                            <p className="kanban-empty-column">
+                              {boardTasks.length &&
+                              (query || boardPriorityFilter !== "ALL")
+                                ? "No matching tasks"
+                                : "Drop tasks here"}
+                            </p>
+                          )}
+                        </div>
+                      </section>
+                    );
+                  })}
+                </section>
+              )}
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "list" ? (
+            <>
+              <section
+                className="panel task-list-toolbar"
+                aria-label="Task list filters"
+              >
+                <div className="task-list-filters">
+                  <label>
+                    Project
+                    <select
+                      aria-label="Filter tasks by project"
+                      onChange={(event) => {
+                        setSelectedTaskIds([]);
+                        setTaskTablePage(1);
+                        void onSelectBoardProject(event.target.value);
+                      }}
+                      value={boardProjectId}
+                    >
+                      {projects.map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Status
+                    <select
+                      onChange={(event) => {
+                        setTaskTableStatusFilter(event.target.value);
+                        setTaskTablePage(1);
+                      }}
+                      value={taskTableStatusFilter}
+                    >
+                      <option value="ALL">All statuses</option>
+                      {taskStatuses.map((status) => (
+                        <option key={status} value={status}>
+                          {statusLabel(status)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Priority
+                    <select
+                      onChange={(event) => {
+                        setTaskTablePriorityFilter(event.target.value);
+                        setTaskTablePage(1);
+                      }}
+                      value={taskTablePriorityFilter}
+                    >
+                      <option value="ALL">All priorities</option>
+                      <option value="URGENT">Urgent</option>
+                      <option value="HIGH">High</option>
+                      <option value="NORMAL">Normal</option>
+                      <option value="LOW">Low</option>
+                    </select>
+                  </label>
+                  <span className="panel-kicker">
+                    {filteredTaskTableRows.length} tasks
+                  </span>
+                </div>
+                {selectedRows.length > 0 && (
+                  <div
+                    className="bulk-task-actions"
+                    aria-label="Bulk task actions"
+                  >
+                    <span>{selectedRows.length} selected</span>
+                    <label>
+                      <span className="visually-hidden">
+                        Set selected task status
+                      </span>
+                      <select
+                        onChange={(event) =>
+                          setBulkTaskStatus(event.target.value)
+                        }
+                        value={bulkTaskStatus}
+                      >
+                        {taskStatuses.map((status) => (
+                          <option key={status} value={status}>
+                            {statusLabel(status)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <button
+                      className="button button-primary"
+                      disabled={bulkUpdating}
+                      onClick={() => void applyBulkTaskStatus()}
+                      type="button"
+                    >
+                      {bulkUpdating ? "Updating…" : "Apply status"}
+                    </button>
+                  </div>
+                )}
+              </section>
+
+              {boardLoading ? (
+                <div className="panel portfolio-loading" role="status">
+                  Loading project tasks…
+                </div>
+              ) : !projects.length ? (
+                <section className="panel">
+                  <EmptyState
+                    title="No projects available"
+                    detail="Projects you can access will appear here."
+                  />
+                </section>
+              ) : (
+                <section className="panel task-list-panel">
+                  {filteredTaskTableRows.length ? (
+                    <>
+                      <div className="table-scroll">
+                        <table className="data-table task-list-table">
+                          <thead>
+                            <tr>
+                              <th className="task-select-cell">
+                                <input
+                                  aria-label="Select all editable tasks on this page"
+                                  checked={
+                                    selectablePageRows.length > 0 &&
+                                    selectablePageRows.every((task) =>
+                                      selectedTaskIds.includes(task.id),
+                                    )
+                                  }
+                                  onChange={(event) => {
+                                    const visibleIds = selectablePageRows.map(
+                                      (task) => task.id,
+                                    );
+                                    const checked = event.target.checked;
+                                    setSelectedTaskIds((selected) =>
+                                      checked
+                                        ? Array.from(
+                                            new Set([
+                                              ...selected,
+                                              ...visibleIds,
+                                            ]),
+                                          )
+                                        : selected.filter(
+                                            (id) => !visibleIds.includes(id),
+                                          ),
+                                    );
+                                  }}
+                                  type="checkbox"
+                                />
+                              </th>
+                              {(
+                                [
+                                  ["title", "Task"],
+                                  ["assignee", "Assignee"],
+                                  ["dueDate", "Due date"],
+                                  ["priority", "Priority"],
+                                  ["status", "Status"],
+                                ] as [TaskListSortField, string][]
+                              ).map(([field, label]) => (
+                                <th
+                                  aria-sort={
+                                    taskTableSort.field === field
+                                      ? taskTableSort.direction === "asc"
+                                        ? "ascending"
+                                        : "descending"
+                                      : "none"
+                                  }
+                                  key={field}
+                                >
+                                  <button
+                                    className="task-sort-button"
+                                    onClick={() => toggleTaskSort(field)}
+                                    type="button"
+                                  >
+                                    {label}
+                                    <span aria-hidden="true">
+                                      {taskTableSort.field === field
+                                        ? taskTableSort.direction === "asc"
+                                          ? " ↑"
+                                          : " ↓"
+                                        : " ↕"}
+                                    </span>
+                                  </button>
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {paginatedTaskRows.map((task) => (
+                              <tr key={task.id}>
+                                <td className="task-select-cell">
+                                  <input
+                                    aria-label={`Select ${task.title}`}
+                                    checked={selectedTaskIds.includes(task.id)}
+                                    disabled={!task.canUpdate}
+                                    onChange={(event) => {
+                                      const checked = event.target.checked;
+                                      setSelectedTaskIds((selected) =>
+                                        checked
+                                          ? [...selected, task.id]
+                                          : selected.filter(
+                                              (id) => id !== task.id,
+                                            ),
+                                      );
+                                    }}
+                                    type="checkbox"
+                                  />
+                                </td>
+                                <td>
+                                  <strong>{task.title}</strong>
+                                  <small>{task.project.name}</small>
+                                </td>
+                                <td>{task.assignee?.name ?? "Unassigned"}</td>
+                                <td>
+                                  <span
+                                    className={
+                                      isOverdue(task.dueDate) &&
+                                      task.status !== "DONE"
+                                        ? "overdue-date"
+                                        : ""
+                                    }
+                                  >
+                                    {dateLabel(task.dueDate)}
+                                  </span>
+                                </td>
+                                <td>
+                                  <span
+                                    className={`priority-badge priority-${task.priority.toLowerCase()}`}
+                                  >
+                                    {displayRole(task.priority)}
+                                  </span>
+                                </td>
+                                <td>
+                                  {task.canUpdate ? (
+                                    <label className="status-select-label">
+                                      <span
+                                        className={`status-dot ${statusTone(task.status)}`}
+                                      />
+                                      <select
+                                        aria-label={`Change status for ${task.title}`}
+                                        onChange={(event) =>
+                                          void changeTaskStatus(
+                                            task,
+                                            event.target.value,
+                                          )
+                                        }
+                                        value={task.status}
+                                      >
+                                        {taskStatuses.map((status) => (
+                                          <option key={status} value={status}>
+                                            {statusLabel(status)}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </label>
+                                  ) : (
+                                    <span
+                                      className={`status-badge ${statusTone(task.status)}`}
+                                    >
+                                      {statusLabel(task.status)}
+                                    </span>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="task-list-pagination">
+                        <span>
+                          Showing{" "}
+                          {filteredTaskTableRows.length
+                            ? (displayedTaskPage - 1) * taskTablePageSize + 1
+                            : 0}
+                          –
+                          {Math.min(
+                            displayedTaskPage * taskTablePageSize,
+                            filteredTaskTableRows.length,
+                          )}{" "}
+                          of {filteredTaskTableRows.length}
+                        </span>
+                        <label>
+                          Rows per page
+                          <select
+                            onChange={(event) => {
+                              setTaskTablePageSize(Number(event.target.value));
+                              setTaskTablePage(1);
+                            }}
+                            value={taskTablePageSize}
+                          >
+                            <option value={10}>10</option>
+                            <option value={25}>25</option>
+                            <option value={50}>50</option>
+                          </select>
+                        </label>
+                        <button
+                          aria-label="Previous page"
+                          className="pagination-button"
+                          disabled={displayedTaskPage <= 1}
+                          onClick={() =>
+                            setTaskTablePage(Math.max(1, displayedTaskPage - 1))
+                          }
+                          type="button"
+                        >
+                          ‹
+                        </button>
+                        <span>
+                          Page {displayedTaskPage} of {taskTablePageCount}
+                        </span>
+                        <button
+                          aria-label="Next page"
+                          className="pagination-button"
+                          disabled={displayedTaskPage >= taskTablePageCount}
+                          onClick={() =>
+                            setTaskTablePage(
+                              Math.min(
+                                taskTablePageCount,
+                                displayedTaskPage + 1,
+                              ),
+                            )
+                          }
+                          type="button"
+                        >
+                          ›
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <EmptyState
+                      title={
+                        boardTasks.length
+                          ? "No tasks match these filters"
+                          : "No tasks in this project yet"
+                      }
+                      detail={
+                        boardTasks.length
+                          ? "Adjust the status, priority, or search filters."
+                          : "Create a task to start tracking project work."
+                      }
+                    />
+                  )}
+                </section>
+              )}
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="My task summary"
+              >
+                <PortfolioStat
+                  label="Assigned to me"
+                  count={taskSummary.total}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Due today"
+                  count={taskSummary.dueToday}
+                  tone="blue"
+                />
+                <PortfolioStat
+                  label="Overdue"
+                  count={taskSummary.overdue}
+                  tone="amber"
+                />
+                <PortfolioStat
+                  label="Completed"
+                  count={taskSummary.completed}
+                  tone="green"
+                />
+              </section>
+
+              <section className="panel my-work-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Assigned to me</h2>
+                    <p>
+                      Tasks assigned to your account in projects you can access.
+                    </p>
+                  </div>
+                  <span className="panel-kicker">
+                    {filteredAssignedTasks.length} shown
+                  </span>
+                </div>
+                <div
+                  aria-label="Filter tasks"
+                  className="task-filter-tabs"
+                  role="tablist"
+                >
+                  {[
+                    { id: "ALL", label: "All", count: taskSummary.total },
+                    {
+                      id: "DUE_TODAY",
+                      label: "Due today",
+                      count: taskSummary.dueToday,
+                    },
+                    {
+                      id: "OVERDUE",
+                      label: "Overdue",
+                      count: taskSummary.overdue,
+                    },
+                    {
+                      id: "UPCOMING",
+                      label: "Upcoming",
+                      count: assignedTasks.filter(
+                        (task) =>
+                          isUpcoming(task.dueDate) && task.status !== "DONE",
+                      ).length,
+                    },
+                    {
+                      id: "IN_PROGRESS",
+                      label: "In progress",
+                      count: taskSummary.inProgress,
+                    },
+                    {
+                      id: "COMPLETED",
+                      label: "Completed",
+                      count: taskSummary.completed,
+                    },
+                  ].map((filter) => (
+                    <button
+                      aria-selected={taskListFilter === filter.id}
+                      className={`task-filter-tab${taskListFilter === filter.id ? " selected" : ""}`}
+                      key={filter.id}
+                      onClick={() => setTaskListFilter(filter.id)}
+                      role="tab"
+                      type="button"
+                    >
+                      {filter.label}
+                      <span>{filter.count}</span>
+                    </button>
+                  ))}
+                </div>
+                {tasksLoading ? (
+                  <div className="portfolio-loading" role="status">
+                    Loading your tasks…
+                  </div>
+                ) : filteredAssignedTasks.length ? (
+                  <div className="table-scroll">
+                    <table className="data-table my-work-table">
+                      <thead>
+                        <tr>
+                          <th>Task</th>
+                          <th>Project</th>
+                          <th>Due date</th>
+                          <th>Priority</th>
+                          <th>Status</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {filteredAssignedTasks.map((task) => (
+                          <tr key={task.id}>
+                            <td>
+                              <strong>{task.title}</strong>
+                              <small>
+                                Updated {relativeTime(task.updatedAt)}
+                              </small>
+                            </td>
+                            <td>{task.project.name}</td>
+                            <td>
+                              <span
+                                className={
+                                  isOverdue(task.dueDate) &&
+                                  task.status !== "DONE"
+                                    ? "overdue-date"
+                                    : isDueToday(task.dueDate)
+                                      ? "due-today-label"
+                                      : ""
+                                }
+                              >
+                                {isOverdue(task.dueDate) &&
+                                task.status !== "DONE"
+                                  ? "Overdue · "
+                                  : isDueToday(task.dueDate)
+                                    ? "Today · "
+                                    : ""}
+                                {dateLabel(task.dueDate)}
+                              </span>
+                            </td>
+                            <td>
+                              <span
+                                className={`priority-badge priority-${task.priority.toLowerCase()}`}
+                              >
+                                {displayRole(task.priority)}
+                              </span>
+                            </td>
+                            <td>
+                              {task.canUpdate ? (
+                                <label className="status-select-label">
+                                  <span
+                                    className={`status-dot ${statusTone(task.status)}`}
+                                  />
+                                  <select
+                                    aria-label={`Change status for ${task.title}`}
+                                    onChange={(event) =>
+                                      void changeTaskStatus(
+                                        task,
+                                        event.target.value,
+                                      )
+                                    }
+                                    value={task.status}
+                                  >
+                                    <option value="TODO">To do</option>
+                                    <option value="IN_PROGRESS">
+                                      In progress
+                                    </option>
+                                    <option value="IN_REVIEW">In review</option>
+                                    <option value="BLOCKED">Blocked</option>
+                                    <option value="DONE">Completed</option>
+                                  </select>
+                                </label>
+                              ) : (
+                                <span
+                                  className={`status-badge ${statusTone(task.status)}`}
+                                >
+                                  {statusLabel(task.status)}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <EmptyState
+                    title={
+                      taskSummary.total === 0
+                        ? "No tasks assigned yet"
+                        : "No tasks match this view"
+                    }
+                    detail={
+                      taskSummary.total === 0
+                        ? "When a teammate assigns a task to you, it will show up here."
+                        : "Try another status filter or search for a different task."
+                    }
+                  />
+                )}
+              </section>
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          )}
+        </div>
+      </main>
+
+      {showTaskForm && (
+        <div className="modal-backdrop">
+          <section
+            aria-labelledby="create-task-heading"
+            aria-modal="true"
+            className="task-modal"
+            role="dialog"
+          >
+            <div className="modal-heading">
+              <div>
+                <span className="login-eyebrow">WORKSPACE TASK</span>
+                <h2 id="create-task-heading">Create a task</h2>
+                <p>Choose a project and add a task to its workflow.</p>
+              </div>
+              <button
+                aria-label="Close dialog"
+                className="modal-close"
+                onClick={() => setShowTaskForm(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            {projects.length > 0 || dashboard.projectProgress.length > 0 ? (
+              <form className="task-form" onSubmit={submitTask}>
+                <label htmlFor="task-project">Project</label>
+                <select
+                  id="task-project"
+                  onChange={(event) => setTaskProjectId(event.target.value)}
+                  required
+                  value={taskProjectId}
+                >
+                  {(projects.length ? projects : dashboard.projectProgress).map(
+                    (project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ),
+                  )}
+                </select>
+                <label htmlFor="task-title">Task name</label>
+                <input
+                  id="task-title"
+                  maxLength={200}
+                  onChange={(event) => setTaskTitle(event.target.value)}
+                  placeholder="What needs to get done?"
+                  required
+                  value={taskTitle}
+                />
+                <div className="form-row">
+                  <div>
+                    <label htmlFor="task-priority">Priority</label>
+                    <select
+                      id="task-priority"
+                      onChange={(event) => setTaskPriority(event.target.value)}
+                      value={taskPriority}
+                    >
+                      <option value="LOW">Low</option>
+                      <option value="NORMAL">Normal</option>
+                      <option value="HIGH">High</option>
+                      <option value="URGENT">Urgent</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor="task-due">Due date</label>
+                    <input
+                      id="task-due"
+                      onChange={(event) => setTaskDueDate(event.target.value)}
+                      type="date"
+                      value={taskDueDate}
+                    />
+                  </div>
+                </div>
+                {taskError && (
+                  <p className="form-error" role="alert">
+                    {taskError}
+                  </p>
+                )}
+                <div className="modal-actions">
+                  <button
+                    className="button button-secondary"
+                    onClick={() => setShowTaskForm(false)}
+                    type="button"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="button button-primary"
+                    disabled={taskSubmitting || !taskProjectId}
+                    type="submit"
+                  >
+                    {taskSubmitting ? "Creating…" : "Create task"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="empty-projects">
+                <p>
+                  You don&apos;t have a project available for task creation.
+                </p>
+                <button
+                  className="button button-secondary"
+                  onClick={() => setShowTaskForm(false)}
+                  type="button"
+                >
+                  Close
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {showProjectForm && (
+        <div className="modal-backdrop">
+          <section
+            aria-labelledby="create-project-heading"
+            aria-modal="true"
+            className="task-modal project-modal"
+            role="dialog"
+          >
+            <div className="modal-heading">
+              <div>
+                <span className="login-eyebrow">PROJECT PORTFOLIO</span>
+                <h2 id="create-project-heading">Create a project</h2>
+                <p>Set up a project for your organization workspace.</p>
+              </div>
+              <button
+                aria-label="Close dialog"
+                className="modal-close"
+                onClick={() => setShowProjectForm(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <form className="task-form" onSubmit={submitProject}>
+              <label htmlFor="project-name">Project name</label>
+              <input
+                id="project-name"
+                maxLength={120}
+                onChange={(event) => setProjectName(event.target.value)}
+                placeholder="e.g. Website redesign"
+                required
+                value={projectName}
+              />
+              <label htmlFor="project-description">
+                Description <span className="optional-label">Optional</span>
+              </label>
+              <textarea
+                id="project-description"
+                maxLength={2000}
+                onChange={(event) => setProjectDescription(event.target.value)}
+                placeholder="What is this project aiming to deliver?"
+                rows={3}
+                value={projectDescription}
+              />
+              <div className="form-row">
+                <div>
+                  <label htmlFor="project-start">
+                    Start date <span className="optional-label">Optional</span>
+                  </label>
+                  <input
+                    id="project-start"
+                    max={projectDueDate || undefined}
+                    onChange={(event) =>
+                      setProjectStartDate(event.target.value)
+                    }
+                    type="date"
+                    value={projectStartDate}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="project-due">
+                    Due date <span className="optional-label">Optional</span>
+                  </label>
+                  <input
+                    id="project-due"
+                    min={projectStartDate || undefined}
+                    onChange={(event) => setProjectDueDate(event.target.value)}
+                    type="date"
+                    value={projectDueDate}
+                  />
+                </div>
+              </div>
+              {projectError && (
+                <p className="form-error" role="alert">
+                  {projectError}
+                </p>
+              )}
+              <p className="form-note">
+                You’ll be added as the project manager. Project visibility
+                follows organization and project membership permissions.
+              </p>
+              <div className="modal-actions">
+                <button
+                  className="button button-secondary"
+                  onClick={() => setShowProjectForm(false)}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  disabled={projectSubmitting}
+                  type="submit"
+                >
+                  {projectSubmitting ? "Creating…" : "Create project"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function PortfolioStat({
+  label,
+  count,
+  tone,
+}: {
+  label: string;
+  count: number;
+  tone: string;
+}) {
+  return (
+    <article className="stat-card">
+      <div className="stat-topline">
+        <span>{label}</span>
+        <span className={`stat-icon icon-${tone}`} aria-hidden="true">
+          ▣
+        </span>
+      </div>
+      <strong className="stat-value">{count}</strong>
+      <span className="stat-note">In this organization</span>
+    </article>
+  );
+}
+
+function LegendRow({
+  label,
+  color,
+  count,
+}: {
+  label: string;
+  color: string;
+  count: number;
+}) {
+  return (
+    <div className="legend-row">
+      <span className={`legend-dot ${color}`} />
+      <span>{label}</span>
+      <strong>{count}</strong>
+    </div>
+  );
+}
+
+function EmptyState({ title, detail }: { title: string; detail: string }) {
+  return (
+    <div className="empty-state">
+      <span aria-hidden="true">◌</span>
+      <strong>{title}</strong>
+      <p>{detail}</p>
+    </div>
+  );
+}
+
+export default function Home() {
+  const [screen, setScreen] = useState<Screen>("checking");
+  const [view, setView] = useState<WorkspaceView>("overview");
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [token, setToken] = useState("");
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [organizationId, setOrganizationId] = useState("");
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
+  const [projects, setProjects] = useState<ProjectRecord[]>([]);
+  const [boardProjectId, setBoardProjectId] = useState("");
+  const [boardTasks, setBoardTasks] = useState<BoardTask[]>([]);
+  const [myTasksData, setMyTasksData] = useState<MyTasksData>(emptyMyTasks);
+  const [loading, setLoading] = useState(false);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [tasksLoading, setTasksLoading] = useState(false);
+  const [boardLoading, setBoardLoading] = useState(false);
+  const [error, setError] = useState("");
+  const selectedOrganization = organizations.find(
+    (organization) => organization.id === organizationId,
+  );
+  const canCreateProject =
+    selectedOrganization?.role === "OWNER" ||
+    selectedOrganization?.role === "PROJECT_MANAGER";
+
+  const loadDashboard = useCallback(
+    async (accessToken: string, selectedOrganizationId: string) => {
+      setLoading(true);
+      setError("");
+      try {
+        const data = await api.dashboard(accessToken, selectedOrganizationId);
+        setDashboard(data);
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load workspace data.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  const loadMyTasks = useCallback(
+    async (accessToken: string, selectedOrganizationId: string) => {
+      setTasksLoading(true);
+      setError("");
+      try {
+        setMyTasksData(await api.myTasks(accessToken, selectedOrganizationId));
+      } catch (cause) {
+        setError(
+          cause instanceof Error ? cause.message : "Could not load your tasks.",
+        );
+        setMyTasksData(emptyMyTasks);
+      } finally {
+        setTasksLoading(false);
+      }
+    },
+    [],
+  );
+
+  const loadBoardTasks = useCallback(
+    async (
+      accessToken: string,
+      selectedOrganizationId: string,
+      selectedProjectId: string,
+    ) => {
+      if (!selectedProjectId) {
+        setBoardTasks([]);
+        return;
+      }
+      setBoardLoading(true);
+      setError("");
+      try {
+        const response = await api.projectTasks(
+          accessToken,
+          selectedOrganizationId,
+          selectedProjectId,
+        );
+        setBoardTasks(response.tasks);
+      } catch (cause) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load project tasks.",
+        );
+        setBoardTasks([]);
+      } finally {
+        setBoardLoading(false);
+      }
+    },
+    [],
+  );
+
+  const loadWorkspace = useCallback(
+    async (accessToken: string, authUser: AuthUser) => {
+      setToken(accessToken);
+      setUser(authUser);
+      setView("overview");
+      setProjects([]);
+      setBoardProjectId("");
+      setBoardTasks([]);
+      setMyTasksData(emptyMyTasks);
+      try {
+        const response = await api.organizations(accessToken);
+        setOrganizations(response.organizations);
+        const firstOrganization = response.organizations[0];
+        if (firstOrganization) {
+          setOrganizationId(firstOrganization.id);
+          await loadDashboard(accessToken, firstOrganization.id);
+        } else {
+          setDashboard(null);
+        }
+        setScreen("dashboard");
+      } catch (cause) {
+        if (cause instanceof ApiError && cause.status === 401) {
+          setScreen("login");
+        }
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load your organizations.",
+        );
+      }
+    },
+    [loadDashboard],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    refreshSession().then((auth) => {
+      if (cancelled) return;
+      if (auth) void loadWorkspace(auth.accessToken, auth.user);
+      else setScreen("login");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadWorkspace]);
+
+  useEffect(() => {
+    if (screen !== "dashboard" || !token) return;
+    const timer = window.setTimeout(
+      () => {
+        refreshSession().then((auth) => {
+          if (auth) setToken(auth.accessToken);
+        });
+      },
+      14 * 60 * 1000,
+    );
+    return () => window.clearTimeout(timer);
+  }, [screen, token]);
+
+  async function handleLogin(email: string, password: string) {
+    const auth = await api.login(email, password);
+    await loadWorkspace(auth.accessToken, auth.user);
+  }
+
+  async function handleLogout() {
+    await api.logout();
+    setToken("");
+    setUser(null);
+    setOrganizations([]);
+    setOrganizationId("");
+    setDashboard(null);
+    setProjects([]);
+    setBoardProjectId("");
+    setBoardTasks([]);
+    setMyTasksData(emptyMyTasks);
+    setView("overview");
+    setError("");
+    setScreen("login");
+  }
+
+  async function handleOrganizationSelect(nextOrganizationId: string) {
+    setOrganizationId(nextOrganizationId);
+    await loadDashboard(token, nextOrganizationId);
+    if (view === "projects") {
+      setProjectsLoading(true);
+      try {
+        const response = await api.projects(token, nextOrganizationId);
+        setProjects(response.projects);
+      } catch (cause) {
+        setError(
+          cause instanceof Error ? cause.message : "Could not load projects.",
+        );
+      } finally {
+        setProjectsLoading(false);
+      }
+    }
+    if (view === "tasks") await loadMyTasks(token, nextOrganizationId);
+    if (view === "board" || view === "list") {
+      setProjectsLoading(true);
+      try {
+        const response = await api.projects(token, nextOrganizationId);
+        setProjects(response.projects);
+        const firstProject = response.projects[0];
+        setBoardProjectId(firstProject?.id ?? "");
+        if (firstProject)
+          await loadBoardTasks(token, nextOrganizationId, firstProject.id);
+        else setBoardTasks([]);
+      } catch (cause) {
+        setError(
+          cause instanceof Error ? cause.message : "Could not load projects.",
+        );
+      } finally {
+        setProjectsLoading(false);
+      }
+    }
+  }
+
+  async function handleOpenProjects() {
+    setProjectsLoading(true);
+    setError("");
+    try {
+      const response = await api.projects(token, organizationId);
+      setProjects(response.projects);
+      setView("projects");
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not load projects.",
+      );
+    } finally {
+      setProjectsLoading(false);
+    }
+  }
+
+  async function handleOpenTasks() {
+    setView("tasks");
+    await loadMyTasks(token, organizationId);
+  }
+
+  async function openProjectTaskView(nextView: "board" | "list") {
+    setProjectsLoading(true);
+    setError("");
+    try {
+      const response = await api.projects(token, organizationId);
+      setProjects(response.projects);
+      const firstProject = response.projects[0];
+      setBoardProjectId(firstProject?.id ?? "");
+      setView(nextView);
+      if (firstProject)
+        await loadBoardTasks(token, organizationId, firstProject.id);
+      else setBoardTasks([]);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Could not load projects.",
+      );
+    } finally {
+      setProjectsLoading(false);
+    }
+  }
+
+  async function handleOpenBoard() {
+    await openProjectTaskView("board");
+  }
+
+  async function handleOpenTaskList() {
+    await openProjectTaskView("list");
+  }
+
+  async function handleSelectBoardProject(projectId: string) {
+    setBoardProjectId(projectId);
+    await loadBoardTasks(token, organizationId, projectId);
+  }
+
+  async function handleCreateProject(data: {
+    name: string;
+    description?: string;
+    startDate?: string;
+    dueDate?: string;
+  }) {
+    await api.createProject(token, organizationId, data);
+    const response = await api.projects(token, organizationId);
+    setProjects(response.projects);
+    await loadDashboard(token, organizationId);
+  }
+
+  async function handleCreateTask(
+    projectId: string,
+    title: string,
+    priority: string,
+    dueDate?: string,
+  ) {
+    await api.createTask(token, organizationId, projectId, {
+      title,
+      priority,
+      dueDate,
+    });
+    await loadDashboard(token, organizationId);
+    if ((view === "board" || view === "list") && projectId === boardProjectId)
+      await loadBoardTasks(token, organizationId, projectId);
+  }
+
+  async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
+    try {
+      await api.updateTaskStatus(
+        token,
+        organizationId,
+        task.project.id,
+        task.id,
+        status,
+        task.version,
+      );
+      await loadDashboard(token, organizationId);
+      if (view === "tasks") await loadMyTasks(token, organizationId);
+      if (view === "board" || view === "list")
+        await loadBoardTasks(token, organizationId, boardProjectId);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await loadDashboard(token, organizationId);
+        if (view === "tasks") await loadMyTasks(token, organizationId);
+        if (view === "board" || view === "list")
+          await loadBoardTasks(token, organizationId, boardProjectId);
+        throw new Error(
+          "This task changed elsewhere. The latest version has been loaded; please try again.",
+        );
+      }
+      throw cause;
+    }
+  }
+
+  async function handleBulkUpdateTasks(
+    tasks: { id: string; expectedVersion: number }[],
+    status: string,
+  ) {
+    try {
+      await api.bulkUpdateTaskStatus(
+        token,
+        organizationId,
+        boardProjectId,
+        tasks,
+        status,
+      );
+      await loadDashboard(token, organizationId);
+      await loadBoardTasks(token, organizationId, boardProjectId);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await loadDashboard(token, organizationId);
+        await loadBoardTasks(token, organizationId, boardProjectId);
+        throw new Error(
+          "One or more selected tasks changed elsewhere. The latest versions have been loaded; review and try again.",
+        );
+      }
+      throw cause;
+    }
+  }
+
+  if (screen === "checking")
+    return (
+      <main className="screen-loader">
+        <span className="loader-mark">W</span>
+        <p>Checking your secure workspace session…</p>
+      </main>
+    );
+  if (screen === "login" || !user) return <LoginScreen onLogin={handleLogin} />;
+  if (error && !dashboard)
+    return (
+      <main className="screen-loader">
+        <div className="empty-state">
+          <strong>Couldn&apos;t load WorkSphere</strong>
+          <p>{error}</p>
+          <button
+            className="button button-primary"
+            onClick={() => void handleLogout()}
+            type="button"
+          >
+            Return to sign in
+          </button>
+        </div>
+      </main>
+    );
+  if (!dashboard)
+    return (
+      <main className="screen-loader">
+        <div className="empty-state">
+          <strong>No organization yet</strong>
+          <p>
+            Your account does not have an active organization. Ask an owner to
+            invite you.
+          </p>
+          <button
+            className="button button-secondary"
+            onClick={() => void handleLogout()}
+            type="button"
+          >
+            Sign out
+          </button>
+        </div>
+      </main>
+    );
+
+  return (
+    <>
+      {error && (
+        <div className="global-toast" role="alert">
+          <span>{error}</span>
+          <button
+            aria-label="Dismiss"
+            onClick={() => setError("")}
+            type="button"
+          >
+            ×
+          </button>
+        </div>
+      )}
+      <Dashboard
+        dashboard={dashboard}
+        view={view}
+        projects={projects}
+        boardTasks={boardTasks}
+        boardProjectId={boardProjectId}
+        assignedTasks={myTasksData.tasks}
+        taskSummary={myTasksData.summary}
+        loading={loading}
+        projectsLoading={projectsLoading}
+        tasksLoading={tasksLoading}
+        boardLoading={boardLoading || projectsLoading}
+        canCreateProject={canCreateProject}
+        onOpenProjects={handleOpenProjects}
+        onOpenTasks={handleOpenTasks}
+        onOpenBoard={handleOpenBoard}
+        onOpenTaskList={handleOpenTaskList}
+        onSelectBoardProject={handleSelectBoardProject}
+        onBulkUpdateTasks={handleBulkUpdateTasks}
+        onGoOverview={() => setView("overview")}
+        onCreateTask={handleCreateTask}
+        onCreateProject={handleCreateProject}
+        onLogout={() => void handleLogout()}
+        onSelectOrganization={(id) => void handleOrganizationSelect(id)}
+        onUpdateTask={handleUpdateTask}
+        organizationId={organizationId}
+        organizations={organizations}
+        user={user}
+      />
+    </>
+  );
+}

@@ -1,0 +1,288 @@
+const API_BASE_URL =
+  process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  platformRole: string;
+}
+
+export interface AuthResult {
+  accessToken: string;
+  tokenType: "Bearer";
+  user: AuthUser;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  role: "OWNER" | "PROJECT_MANAGER" | "TEAM_MEMBER" | "AUDITOR";
+}
+
+export interface DashboardData {
+  organization: { id: string; name: string };
+  summary: {
+    totalProjects: number;
+    activeProjects: number;
+    completedTasks: number;
+    completedThisWeek: number;
+    teamMembers: number;
+    overdueTasks: number;
+    totalTasks: number;
+  };
+  taskDistribution: { status: string; count: number }[];
+  projectProgress: ProjectSummary[];
+  recentProjects: ProjectSummary[];
+  recentTasks: RecentTask[];
+  recentActivity: ActivityItem[];
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  status: string;
+  ownerName: string;
+  dueDate: string | null;
+  totalTasks: number;
+  completedTasks: number;
+  progress: number;
+}
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string;
+  startDate: string | null;
+  dueDate: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  ownerName: string;
+  totalTasks: number;
+  completedTasks: number;
+  progress: number;
+}
+
+export type CreatedProject = Pick<
+  ProjectRecord,
+  | "id"
+  | "name"
+  | "description"
+  | "status"
+  | "startDate"
+  | "dueDate"
+  | "version"
+  | "createdAt"
+>;
+
+export interface RecentTask {
+  id: string;
+  title: string;
+  status: string;
+  priority: string;
+  dueDate: string | null;
+  updatedAt: string;
+  version: number;
+  project: { id: string; name: string };
+  assignee: { id: string; name: string } | null;
+}
+
+export interface AssignedTask extends Omit<RecentTask, "assignee"> {
+  completedAt: string | null;
+  canUpdate: boolean;
+}
+
+export interface MyTasksData {
+  tasks: AssignedTask[];
+  summary: {
+    total: number;
+    dueToday: number;
+    overdue: number;
+    inProgress: number;
+    completed: number;
+  };
+}
+
+export interface BoardTask extends Omit<RecentTask, "assignee"> {
+  description: string | null;
+  completedAt: string | null;
+  position: number;
+  createdAt: string;
+  canUpdate: boolean;
+  assignee: { id: string; name: string; email: string } | null;
+  _count: { children: number; comments: number };
+}
+
+export interface ActivityItem {
+  id: string;
+  action: string;
+  actorName: string;
+  projectName: string;
+  taskTitle: string | null;
+  createdAt: string;
+}
+
+interface ApiEnvelope<T> {
+  data?: T;
+  error?: { code?: string; message?: string; currentVersion?: number };
+}
+
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function request<T>(
+  path: string,
+  options: { token?: string; method?: string; body?: unknown } = {},
+): Promise<T> {
+  const headers = new Headers();
+  if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
+  if (options.body !== undefined)
+    headers.set("Content-Type", "application/json");
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      body:
+        options.body === undefined ? undefined : JSON.stringify(options.body),
+      credentials: "include",
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      "WorkSphere API is unavailable. Check that the API service is running.",
+      0,
+    );
+  }
+
+  const payload = (await response.json().catch(() => ({}))) as ApiEnvelope<T>;
+  if (!response.ok || payload.data === undefined) {
+    throw new ApiError(
+      payload.error?.message ?? "The request could not be completed.",
+      response.status,
+      payload.error?.code,
+    );
+  }
+  return payload.data;
+}
+
+let refreshInFlight: Promise<AuthResult | null> | undefined;
+
+export function refreshSession(): Promise<AuthResult | null> {
+  refreshInFlight ??= request<AuthResult>("/auth/refresh", { method: "POST" })
+    .catch(() => null)
+    .finally(() => {
+      refreshInFlight = undefined;
+    });
+  return refreshInFlight;
+}
+
+export const api = {
+  login(email: string, password: string) {
+    return request<AuthResult>("/auth/login", {
+      method: "POST",
+      body: { email, password },
+    });
+  },
+  logout() {
+    return request<never>("/auth/logout", { method: "POST" }).catch(
+      () => undefined,
+    );
+  },
+  organizations(token: string) {
+    return request<{ organizations: Organization[] }>("/auth/organizations", {
+      token,
+    });
+  },
+  dashboard(token: string, organizationId: string) {
+    return request<DashboardData>(
+      `/organizations/${organizationId}/dashboard`,
+      { token },
+    );
+  },
+  projects(token: string, organizationId: string) {
+    return request<{ projects: ProjectRecord[] }>(
+      `/organizations/${organizationId}/projects`,
+      { token },
+    );
+  },
+  myTasks(token: string, organizationId: string) {
+    return request<MyTasksData>(`/organizations/${organizationId}/tasks`, {
+      token,
+    });
+  },
+  projectTasks(token: string, organizationId: string, projectId: string) {
+    return request<{ tasks: BoardTask[] }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks`,
+      { token },
+    );
+  },
+  createProject(
+    token: string,
+    organizationId: string,
+    data: {
+      name: string;
+      description?: string;
+      startDate?: string;
+      dueDate?: string;
+    },
+  ) {
+    return request<{ project: CreatedProject }>(
+      `/organizations/${organizationId}/projects`,
+      { token, method: "POST", body: data },
+    );
+  },
+  createTask(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    data: { title: string; priority: string; dueDate?: string },
+  ) {
+    return request<{ task: RecentTask }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks`,
+      { token, method: "POST", body: data },
+    );
+  },
+  updateTaskStatus(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    status: string,
+    expectedVersion: number,
+  ) {
+    return request<{ task: RecentTask }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/status`,
+      {
+        token,
+        method: "PATCH",
+        body: { status, expectedVersion },
+      },
+    );
+  },
+  bulkUpdateTaskStatus(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    tasks: { id: string; expectedVersion: number }[],
+    status: string,
+  ) {
+    return request<{ updatedCount: number }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/bulk-status`,
+      { token, method: "PATCH", body: { tasks, status } },
+    );
+  },
+};

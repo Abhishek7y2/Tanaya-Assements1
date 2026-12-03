@@ -1,0 +1,425 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PlatformRole {
+  USER
+  PLATFORM_ADMIN
+}
+
+enum OrganizationStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum OrganizationRole {
+  OWNER
+  PROJECT_MANAGER
+  TEAM_MEMBER
+  AUDITOR
+}
+
+enum MembershipStatus {
+  ACTIVE
+  SUSPENDED
+  REMOVED
+}
+
+enum InvitationStatus {
+  PENDING
+  ACCEPTED
+  EXPIRED
+  REVOKED
+}
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  ARCHIVED
+}
+
+enum ProjectAccessRole {
+  MANAGER
+  CONTRIBUTOR
+  VIEWER
+}
+
+enum MilestoneStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  IN_REVIEW
+  BLOCKED
+  DONE
+}
+
+enum TaskPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum ActivityAction {
+  ORGANIZATION_CREATED
+  MEMBER_INVITED
+  MEMBER_JOINED
+  PROJECT_CREATED
+  PROJECT_UPDATED
+  MILESTONE_CREATED
+  MILESTONE_UPDATED
+  TASK_CREATED
+  TASK_UPDATED
+  TASK_ASSIGNED
+  TASK_COMPLETED
+  COMMENT_ADDED
+  ATTACHMENT_ADDED
+}
+
+enum WorkflowEvent {
+  TASK_CREATED
+  TASK_STATUS_CHANGED
+  TASK_BECAME_OVERDUE
+  MILESTONE_COMPLETED
+  PROJECT_STATUS_CHANGED
+}
+
+model User {
+  id           String       @id @default(cuid())
+  email        String       @unique
+  name         String
+  passwordHash String
+  platformRole PlatformRole @default(USER)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+
+  memberships      Membership[]
+  authSessions     AuthSession[]
+  sentInvitations  Invitation[]       @relation("InvitationSender")
+  acceptedInvites  Invitation[]       @relation("InvitationAcceptor")
+  createdProjects  Project[]          @relation("ProjectCreator")
+  createdTasks     Task[]             @relation("TaskCreator")
+  authoredComments Comment[]
+  uploadedFiles    Attachment[]
+  activityEvents   ActivityEvent[]
+  auditLogs        AuditLog[]
+  createdWorkflows  WorkflowRule[]
+
+  @@index([createdAt])
+}
+
+model Organization {
+  id        String             @id @default(cuid())
+  name      String
+  slug      String             @unique
+  status    OrganizationStatus @default(ACTIVE)
+  createdAt DateTime           @default(now())
+  updatedAt DateTime           @updatedAt
+
+  memberships   Membership[]
+  teams         Team[]
+  invitations   Invitation[]
+  projects      Project[]
+  milestones    Milestone[]
+  tasks         Task[]
+  comments      Comment[]
+  attachments   Attachment[]
+  activityEvents ActivityEvent[]
+  auditLogs     AuditLog[]
+  workflowRules WorkflowRule[]
+
+  @@index([status, createdAt])
+}
+
+model Membership {
+  id             String           @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrganizationRole
+  status         MembershipStatus @default(ACTIVE)
+  joinedAt       DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user         User            @relation(fields: [userId], references: [id], onDelete: Restrict)
+  teamLinks    TeamMembership[]
+  projectLinks ProjectMembership[]
+  assignedTasks Task[]          @relation("TaskAssignee")
+
+  @@unique([userId, organizationId])
+  @@unique([id, organizationId])
+  @@index([organizationId, role, status])
+}
+
+model AuthSession {
+  id               String    @id
+  userId           String
+  refreshTokenHash String    @unique
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  lastUsedAt       DateTime  @default(now())
+  userAgent        String?
+  ipAddress        String?
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt, expiresAt])
+  @@index([expiresAt])
+}
+
+model Team {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  members      TeamMembership[]
+
+  @@unique([id, organizationId])
+  @@unique([organizationId, name])
+  @@index([organizationId, createdAt])
+}
+
+model TeamMembership {
+  id             String   @id @default(cuid())
+  organizationId String
+  teamId         String
+  userId         String
+  createdAt      DateTime @default(now())
+
+  team Team       @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  member Membership @relation(fields: [userId, organizationId], references: [userId, organizationId], onDelete: Restrict)
+
+  @@unique([teamId, userId])
+  @@index([organizationId, userId])
+}
+
+model Invitation {
+  id             String           @id @default(cuid())
+  organizationId String
+  email          String
+  role           OrganizationRole
+  tokenHash      String           @unique
+  status         InvitationStatus @default(PENDING)
+  invitedById    String
+  acceptedById   String?
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invitedBy    User         @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Restrict)
+  acceptedBy   User?        @relation("InvitationAcceptor", fields: [acceptedById], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, email, status])
+  @@index([status, expiresAt])
+}
+
+model Project {
+  id             String        @id @default(cuid())
+  organizationId String
+  name           String
+  description    String?
+  status         ProjectStatus @default(PLANNING)
+  startDate      DateTime?
+  dueDate        DateTime?
+  createdById    String
+  version        Int           @default(1)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User              @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  memberships  ProjectMembership[]
+  milestones   Milestone[]
+  tasks        Task[]
+  activityEvents ActivityEvent[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, status, updatedAt])
+  @@index([organizationId, dueDate])
+}
+
+model ProjectMembership {
+  id             String            @id @default(cuid())
+  organizationId String
+  projectId      String
+  userId         String
+  accessRole     ProjectAccessRole @default(CONTRIBUTOR)
+  createdAt      DateTime          @default(now())
+
+  project Project    @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  member  Membership @relation(fields: [userId, organizationId], references: [userId, organizationId], onDelete: Restrict)
+
+  @@unique([projectId, userId])
+  @@index([organizationId, userId])
+}
+
+model Milestone {
+  id             String          @id @default(cuid())
+  organizationId String
+  projectId      String
+  name           String
+  description    String?
+  status         MilestoneStatus @default(NOT_STARTED)
+  dueDate        DateTime?
+  position       Int             @default(0)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  project      Project      @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  tasks        Task[]
+
+  @@unique([id, organizationId, projectId])
+  @@index([organizationId, projectId, status])
+  @@index([organizationId, dueDate])
+}
+
+model Task {
+  id             String       @id @default(cuid())
+  organizationId String
+  projectId      String
+  milestoneId    String?
+  parentId       String?
+  assigneeId     String?
+  createdById    String
+  title          String
+  description    String?
+  status         TaskStatus   @default(TODO)
+  priority       TaskPriority @default(NORMAL)
+  dueDate        DateTime?
+  completedAt    DateTime?
+  position       Int          @default(0)
+  version        Int          @default(1)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  project      Project      @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  milestone    Milestone?   @relation(fields: [milestoneId, organizationId, projectId], references: [id, organizationId, projectId], onDelete: Restrict)
+  parent       Task?        @relation("TaskSubtasks", fields: [parentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  children     Task[]       @relation("TaskSubtasks")
+  assignee     Membership?  @relation("TaskAssignee", fields: [assigneeId, organizationId], references: [userId, organizationId], onDelete: Restrict)
+  createdBy    User         @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  comments     Comment[]
+  attachments  Attachment[]
+  activityEvents ActivityEvent[]
+
+  @@unique([id, organizationId])
+  @@unique([id, organizationId, projectId])
+  @@index([organizationId, status, dueDate])
+  @@index([organizationId, assigneeId, status])
+  @@index([organizationId, projectId, position])
+  @@index([organizationId, parentId])
+}
+
+model Comment {
+  id             String   @id @default(cuid())
+  organizationId String
+  taskId         String
+  authorId       String
+  body           String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  task         Task         @relation(fields: [taskId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  author       User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, taskId, createdAt])
+}
+
+model Attachment {
+  id             String   @id @default(cuid())
+  organizationId String
+  taskId         String
+  uploadedById   String
+  fileName       String
+  contentType    String
+  sizeBytes      BigInt
+  objectKey      String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  task         Task         @relation(fields: [taskId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  uploadedBy   User         @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  @@unique([organizationId, objectKey])
+  @@index([organizationId, taskId, createdAt])
+}
+
+model ActivityEvent {
+  id             String         @id @default(cuid())
+  organizationId String
+  actorId        String?
+  projectId      String?
+  taskId         String?
+  action         ActivityAction
+  details        Json?
+  createdAt      DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actor        User?        @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  project      Project?     @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  task         Task?        @relation(fields: [taskId, organizationId], references: [id, organizationId], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([organizationId, projectId, createdAt])
+  @@index([organizationId, taskId, createdAt])
+}
+
+model AuditLog {
+  id             String   @id @default(cuid())
+  organizationId String?
+  actorId        String?
+  action         String
+  targetType     String
+  targetId       String?
+  requestId      String?
+  details        Json?
+  createdAt      DateTime @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  actor        User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+}
+
+model WorkflowRule {
+  id             String        @id @default(cuid())
+  organizationId String
+  createdById    String
+  name           String
+  event           WorkflowEvent
+  conditions     Json
+  actions        Json
+  enabled        Boolean       @default(true)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, enabled, event])
+}

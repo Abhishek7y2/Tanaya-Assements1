@@ -1,0 +1,670 @@
+import {
+  ActivityAction,
+  MembershipStatus,
+  OrganizationRole,
+  ProjectAccessRole,
+  TaskPriority,
+  TaskStatus,
+} from "@prisma/client";
+import { Router, type Request, type Response } from "express";
+import { prisma } from "../db/prisma.js";
+import {
+  requireAuth,
+  requireOrganization,
+  type AuthContext,
+} from "../auth/auth-middleware.js";
+
+export const taskRouter = Router();
+
+function param(req: Request, name: string): string {
+  const value = req.params[name];
+  return Array.isArray(value) ? (value[0] ?? "") : (value ?? "");
+}
+
+async function projectAccess(
+  auth: AuthContext,
+  organizationId: string,
+  projectId: string,
+  write: boolean,
+): Promise<"allowed" | "not-found" | "forbidden"> {
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, organizationId },
+    select: { id: true },
+  });
+  if (!project) return "not-found";
+
+  if (
+    auth.organizationRole === OrganizationRole.OWNER ||
+    auth.organizationRole === OrganizationRole.PROJECT_MANAGER
+  )
+    return "allowed";
+  if (auth.organizationRole === OrganizationRole.AUDITOR)
+    return write ? "forbidden" : "allowed";
+
+  const projectMembership = await prisma.projectMembership.findUnique({
+    where: { projectId_userId: { projectId, userId: auth.userId } },
+    select: { accessRole: true },
+  });
+  if (!projectMembership) return "not-found";
+  if (
+    !write ||
+    projectMembership.accessRole === ProjectAccessRole.MANAGER ||
+    projectMembership.accessRole === ProjectAccessRole.CONTRIBUTOR
+  )
+    return "allowed";
+  return "forbidden";
+}
+
+function sendProjectAccessError(
+  result: "not-found" | "forbidden",
+  res: Response,
+) {
+  if (result === "not-found") {
+    res.status(404).json({
+      error: {
+        code: "PROJECT_NOT_FOUND",
+        message: "The requested project was not found.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+  res.status(403).json({
+    error: {
+      code: "FORBIDDEN",
+      message: "Your project access cannot perform this action.",
+      requestId: res.locals.requestId,
+    },
+  });
+}
+
+taskRouter.get(
+  "/:organizationId/tasks",
+  requireAuth,
+  requireOrganization,
+  async (_req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(_req, "organizationId");
+    const role = auth.organizationRole;
+    const canSeeAllProjects =
+      role === OrganizationRole.OWNER ||
+      role === OrganizationRole.PROJECT_MANAGER ||
+      role === OrganizationRole.AUDITOR;
+    const tasks = await prisma.task.findMany({
+      where: {
+        organizationId,
+        assigneeId: auth.userId,
+        ...(canSeeAllProjects
+          ? {}
+          : { project: { memberships: { some: { userId: auth.userId } } } }),
+      },
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        priority: true,
+        dueDate: true,
+        completedAt: true,
+        version: true,
+        updatedAt: true,
+        project: {
+          select: {
+            id: true,
+            name: true,
+            memberships: {
+              where: { userId: auth.userId },
+              select: { accessRole: true },
+            },
+          },
+        },
+      },
+      orderBy: [
+        { dueDate: { sort: "asc", nulls: "last" } },
+        { updatedAt: "desc" },
+      ],
+    });
+
+    const now = new Date();
+    const todayKey = now.toISOString().slice(0, 10);
+    const summary = {
+      total: tasks.length,
+      dueToday: tasks.filter(
+        (task) =>
+          task.status !== TaskStatus.DONE &&
+          task.dueDate !== null &&
+          task.dueDate.toISOString().slice(0, 10) === todayKey,
+      ).length,
+      overdue: tasks.filter(
+        (task) =>
+          task.status !== TaskStatus.DONE &&
+          task.dueDate !== null &&
+          task.dueDate.toISOString().slice(0, 10) < todayKey,
+      ).length,
+      inProgress: tasks.filter(
+        (task) =>
+          task.status === TaskStatus.IN_PROGRESS ||
+          task.status === TaskStatus.IN_REVIEW ||
+          task.status === TaskStatus.BLOCKED,
+      ).length,
+      completed: tasks.filter((task) => task.status === TaskStatus.DONE).length,
+    };
+
+    res.status(200).json({
+      data: {
+        summary,
+        tasks: tasks.map((task) => ({
+          id: task.id,
+          title: task.title,
+          status: task.status,
+          priority: task.priority,
+          dueDate: task.dueDate,
+          completedAt: task.completedAt,
+          version: task.version,
+          updatedAt: task.updatedAt,
+          project: { id: task.project.id, name: task.project.name },
+          canUpdate:
+            role === OrganizationRole.OWNER ||
+            role === OrganizationRole.PROJECT_MANAGER ||
+            (role === OrganizationRole.TEAM_MEMBER &&
+              task.project.memberships.some(
+                (membership) =>
+                  membership.accessRole === ProjectAccessRole.MANAGER ||
+                  membership.accessRole === ProjectAccessRole.CONTRIBUTOR,
+              )),
+        })),
+      },
+    });
+  },
+);
+
+function parseOptionalDate(value: unknown): Date | undefined | null {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  if (typeof value !== "string") return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+class BulkTaskUpdateError extends Error {
+  constructor(
+    readonly kind: "not-found" | "conflict",
+    readonly currentVersion?: number,
+  ) {
+    super(kind);
+  }
+}
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/tasks/bulk-status",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const body: unknown = req.body;
+    const statusValue =
+      typeof body === "object" && body !== null && "status" in body
+        ? body.status
+        : undefined;
+    const entriesValue =
+      typeof body === "object" && body !== null && "tasks" in body
+        ? body.tasks
+        : undefined;
+    const status = Object.values(TaskStatus).find(
+      (value) => value === statusValue,
+    );
+    const entries: { id: string; expectedVersion: number }[] = [];
+    if (Array.isArray(entriesValue)) {
+      for (const entry of entriesValue) {
+        if (typeof entry !== "object" || entry === null) continue;
+        const id =
+          "id" in entry && typeof entry.id === "string" ? entry.id : "";
+        const expectedVersion =
+          "expectedVersion" in entry ? entry.expectedVersion : undefined;
+        if (
+          id &&
+          Number.isSafeInteger(expectedVersion) &&
+          (expectedVersion as number) > 0
+        ) {
+          entries.push({ id, expectedVersion: expectedVersion as number });
+        }
+      }
+    }
+    const uniqueIds = new Set(entries.map((entry) => entry.id));
+    if (
+      !status ||
+      !Array.isArray(entriesValue) ||
+      entries.length !== entriesValue.length ||
+      entries.length === 0 ||
+      entries.length > 100 ||
+      uniqueIds.size !== entries.length
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide a valid status and 1–100 unique task IDs with positive expectedVersion values.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    try {
+      const result = await prisma.$transaction(async (tx) => {
+        const currentTasks = await tx.task.findMany({
+          where: {
+            organizationId,
+            projectId,
+            id: { in: entries.map((entry) => entry.id) },
+          },
+          select: { id: true, status: true, version: true },
+        });
+        const currentById = new Map(
+          currentTasks.map((task) => [task.id, task]),
+        );
+
+        for (const entry of entries) {
+          const current = currentById.get(entry.id);
+          if (!current) throw new BulkTaskUpdateError("not-found");
+          if (current.version !== entry.expectedVersion) {
+            throw new BulkTaskUpdateError("conflict", current.version);
+          }
+        }
+
+        let updatedCount = 0;
+        for (const entry of entries) {
+          const current = currentById.get(entry.id)!;
+          if (current.status === status) continue;
+          const now = new Date();
+          const updated = await tx.task.updateMany({
+            where: {
+              id: entry.id,
+              organizationId,
+              projectId,
+              version: entry.expectedVersion,
+            },
+            data: {
+              status,
+              completedAt: status === TaskStatus.DONE ? now : null,
+              version: { increment: 1 },
+            },
+          });
+          if (updated.count !== 1) {
+            throw new BulkTaskUpdateError(
+              "conflict",
+              entry.expectedVersion + 1,
+            );
+          }
+          await tx.activityEvent.create({
+            data: {
+              organizationId,
+              actorId: auth.userId,
+              projectId,
+              taskId: entry.id,
+              action:
+                status === TaskStatus.DONE
+                  ? ActivityAction.TASK_COMPLETED
+                  : ActivityAction.TASK_UPDATED,
+              details: {
+                previousStatus: current.status,
+                status,
+                version: entry.expectedVersion + 1,
+              },
+            },
+          });
+          updatedCount += 1;
+        }
+        return { updatedCount };
+      });
+      res.status(200).json({ data: result });
+    } catch (cause) {
+      if (cause instanceof BulkTaskUpdateError) {
+        if (cause.kind === "not-found") {
+          res.status(404).json({
+            error: {
+              code: "TASK_NOT_FOUND",
+              message: "One or more tasks were not found in this project.",
+              requestId: res.locals.requestId,
+            },
+          });
+          return;
+        }
+        res.status(409).json({
+          error: {
+            code: "VERSION_CONFLICT",
+            message:
+              "One or more tasks changed since they were loaded. Refresh and retry with the latest versions.",
+            currentVersion: cause.currentVersion,
+            requestId: res.locals.requestId,
+          },
+        });
+        return;
+      }
+      throw cause;
+    }
+  },
+);
+
+taskRouter.get(
+  "/:organizationId/projects/:projectId/tasks",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+    const canUpdate =
+      (await projectAccess(auth, organizationId, projectId, true)) ===
+      "allowed";
+
+    const tasks = await prisma.task.findMany({
+      where: { organizationId, projectId, parentId: null },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        status: true,
+        priority: true,
+        dueDate: true,
+        completedAt: true,
+        position: true,
+        version: true,
+        createdAt: true,
+        updatedAt: true,
+        assignee: {
+          select: { user: { select: { id: true, name: true, email: true } } },
+        },
+        _count: { select: { children: true, comments: true } },
+      },
+      orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+    });
+    res.status(200).json({
+      data: {
+        tasks: tasks.map((task) => ({
+          ...task,
+          assignee: task.assignee?.user ?? null,
+          canUpdate,
+        })),
+      },
+    });
+  },
+);
+
+taskRouter.post(
+  "/:organizationId/projects/:projectId/tasks",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const body: unknown = req.body;
+    if (typeof body !== "object" || body === null) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "A task payload is required.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const title =
+      "title" in body && typeof body.title === "string"
+        ? body.title.trim()
+        : "";
+    const description =
+      "description" in body && typeof body.description === "string"
+        ? body.description.trim()
+        : undefined;
+    const priorityValue =
+      "priority" in body ? body.priority : TaskPriority.NORMAL;
+    const priority = Object.values(TaskPriority).find(
+      (value) => value === priorityValue,
+    );
+    const assigneeId =
+      "assigneeId" in body && typeof body.assigneeId === "string"
+        ? body.assigneeId
+        : undefined;
+    const milestoneId =
+      "milestoneId" in body && typeof body.milestoneId === "string"
+        ? body.milestoneId
+        : undefined;
+    const dueDate = parseOptionalDate(
+      "dueDate" in body ? body.dueDate : undefined,
+    );
+
+    if (
+      !title ||
+      title.length > 200 ||
+      (description !== undefined && description.length > 5000) ||
+      !priority ||
+      dueDate === null
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide a title up to 200 characters, description up to 5000 characters, valid priority, and valid due date.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    if (milestoneId) {
+      const milestone = await prisma.milestone.findFirst({
+        where: { id: milestoneId, organizationId, projectId },
+        select: { id: true },
+      });
+      if (!milestone) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_MILESTONE",
+            message: "The milestone must belong to this project.",
+            requestId: res.locals.requestId,
+          },
+        });
+        return;
+      }
+    }
+
+    if (assigneeId) {
+      const assignee = await prisma.membership.findFirst({
+        where: {
+          userId: assigneeId,
+          organizationId,
+          status: MembershipStatus.ACTIVE,
+        },
+        select: { id: true },
+      });
+      if (!assignee) {
+        res.status(400).json({
+          error: {
+            code: "INVALID_ASSIGNEE",
+            message:
+              "The assignee must be an active member of this organization.",
+            requestId: res.locals.requestId,
+          },
+        });
+        return;
+      }
+    }
+
+    const task = await prisma.$transaction(async (tx) => {
+      const highestPosition = await tx.task.aggregate({
+        where: { organizationId, projectId, parentId: null },
+        _max: { position: true },
+      });
+      const created = await tx.task.create({
+        data: {
+          organizationId,
+          projectId,
+          milestoneId,
+          assigneeId,
+          createdById: auth.userId,
+          title,
+          description,
+          priority,
+          dueDate,
+          position: (highestPosition._max.position ?? -1) + 1,
+        },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          status: true,
+          priority: true,
+          dueDate: true,
+          version: true,
+          position: true,
+          createdAt: true,
+        },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId: created.id,
+          action: ActivityAction.TASK_CREATED,
+          details: { title: created.title, assigneeId: assigneeId ?? null },
+        },
+      });
+      return created;
+    });
+    res.status(201).json({ data: { task } });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/tasks/:taskId/status",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const body: unknown = req.body;
+    const statusValue =
+      typeof body === "object" && body !== null && "status" in body
+        ? body.status
+        : undefined;
+    const expectedVersion =
+      typeof body === "object" && body !== null && "expectedVersion" in body
+        ? body.expectedVersion
+        : undefined;
+    const status = Object.values(TaskStatus).find(
+      (value) => value === statusValue,
+    );
+    if (
+      !status ||
+      !Number.isSafeInteger(expectedVersion) ||
+      (expectedVersion as number) < 1
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "A valid status and positive expectedVersion are required.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true, status: true, version: true },
+      });
+      if (!current) return { kind: "not-found" as const };
+      if (current.version !== expectedVersion) {
+        return { kind: "conflict" as const, currentVersion: current.version };
+      }
+
+      const now = new Date();
+      const updated = await tx.task.updateMany({
+        where: {
+          id: taskId,
+          organizationId,
+          projectId,
+          version: expectedVersion as number,
+        },
+        data: {
+          status,
+          completedAt: status === TaskStatus.DONE ? now : null,
+          version: { increment: 1 },
+        },
+      });
+      if (updated.count !== 1) return { kind: "conflict" as const };
+
+      const task = await tx.task.findFirstOrThrow({
+        where: { id: taskId, organizationId, projectId },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          completedAt: true,
+          version: true,
+          updatedAt: true,
+        },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          action:
+            status === TaskStatus.DONE
+              ? ActivityAction.TASK_COMPLETED
+              : ActivityAction.TASK_UPDATED,
+          details: {
+            previousStatus: current.status,
+            status,
+            version: task.version,
+          },
+        },
+      });
+      return { kind: "updated" as const, task };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "TASK_NOT_FOUND",
+          message: "The requested task was not found.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "conflict") {
+      res.status(409).json({
+        error: {
+          code: "VERSION_CONFLICT",
+          message:
+            "The task changed since it was loaded. Refresh and retry with the latest version.",
+          currentVersion: result.currentVersion,
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({ data: { task: result.task } });
+  },
+);
