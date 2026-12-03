@@ -171,21 +171,54 @@ describe("authentication and organization authorization", () => {
         },
       });
 
+      const projectMembers = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/projects/${projectId}/members`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(projectMembers.status).toBe(200);
+      expect(projectMembers.body.data.members).toContainEqual(
+        expect.objectContaining({
+          id: member.id,
+          name: "Test Member",
+          accessRole: "CONTRIBUTOR",
+        }),
+      );
+
+      const invalidTaskDates = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          title: "Invalid task dates",
+          startDate: "2026-12-21",
+          dueDate: "2026-12-20",
+        });
+      expect(invalidTaskDates.status).toBe(400);
+
       const taskCreated = await request(app)
         .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
         .set("authorization", `Bearer ${accessToken}`)
         .send({
           title: "Ship task workflow",
+          description: "Prepare and validate the release workflow.",
           priority: "HIGH",
+          status: "IN_PROGRESS",
+          startDate: "2026-12-05",
+          dueDate: "2026-12-20",
           assigneeId: member.id,
         });
       expect(taskCreated.status).toBe(201);
       const taskId = taskCreated.body.data.task.id as string;
       expect(taskCreated.body.data.task).toMatchObject({
         title: "Ship task workflow",
-        status: "TODO",
+        description: "Prepare and validate the release workflow.",
+        status: "IN_PROGRESS",
         priority: "HIGH",
+        startDate: "2026-12-05T00:00:00.000Z",
+        dueDate: "2026-12-20T00:00:00.000Z",
         version: 1,
+      });
+      expect(taskCreated.body.data.task.assignee).toMatchObject({
+        id: member.id,
+        name: "Test Member",
       });
 
       const memberTasks = await request(app)
@@ -196,6 +229,18 @@ describe("authentication and organization authorization", () => {
         expect.objectContaining({
           id: taskId,
           title: "Ship task workflow",
+          canUpdate: true,
+        }),
+      );
+
+      const projectTasks = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(projectTasks.status).toBe(200);
+      expect(projectTasks.body.data.tasks).toContainEqual(
+        expect.objectContaining({
+          id: taskId,
+          project: { id: projectId, name: "Tenant-owned project" },
           canUpdate: true,
         }),
       );
@@ -256,6 +301,54 @@ describe("authentication and organization authorization", () => {
       expect(completedTask.status).toBe(200);
       expect(completedTask.body.data.task.version).toBe(4);
       expect(completedTask.body.data.task.completedAt).toBeTruthy();
+
+      const invalidDueDate = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/due-date`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ dueDate: "2026-02-31", expectedVersion: 4 });
+      expect(invalidDueDate.status).toBe(400);
+
+      const crossTenantReschedule = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/tasks/${taskId}/due-date`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ dueDate: "2026-12-20", expectedVersion: 4 });
+      expect(crossTenantReschedule.status).toBe(404);
+
+      const taskRescheduled = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/due-date`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ dueDate: "2026-12-20", expectedVersion: 4 });
+      expect(taskRescheduled.status).toBe(200);
+      expect(taskRescheduled.body.data.task).toMatchObject({
+        dueDate: "2026-12-20T00:00:00.000Z",
+        version: 5,
+      });
+
+      const staleReschedule = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/due-date`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ dueDate: null, expectedVersion: 4 });
+      expect(staleReschedule.status).toBe(409);
+
+      const dueDateCleared = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/due-date`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ dueDate: null, expectedVersion: 5 });
+      expect(dueDateCleared.status).toBe(200);
+      expect(dueDateCleared.body.data.task).toMatchObject({
+        dueDate: null,
+        version: 6,
+      });
 
       const myTasks = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/tasks`)

@@ -18,13 +18,25 @@ import {
   type DashboardData,
   type Organization,
   type ProjectRecord,
+  type ProjectTaskMember,
   type MyTasksData,
   type RecentTask,
 } from "../lib/api";
 
 type Screen = "checking" | "login" | "dashboard";
-type WorkspaceView = "overview" | "projects" | "tasks" | "board" | "list";
+type WorkspaceView =
+  "overview" | "projects" | "tasks" | "board" | "list" | "calendar";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
+type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
+type CreateTaskInput = {
+  title: string;
+  description?: string;
+  assigneeId?: string;
+  priority: string;
+  status: string;
+  startDate?: string;
+  dueDate?: string;
+};
 type TaskListSortField =
   "title" | "assignee" | "dueDate" | "priority" | "status";
 const taskStatuses = ["TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED", "DONE"];
@@ -81,6 +93,45 @@ function dateLabel(value: string | null, emptyLabel = "No due date"): string {
     year: "numeric",
     timeZone: "UTC",
   }).format(new Date(value));
+}
+
+function calendarDateKey(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function localCalendarDateKey(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function calendarWeekdayLabel(date: Date): string {
+  return new Intl.DateTimeFormat(undefined, {
+    weekday: "short",
+    timeZone: "UTC",
+  }).format(date);
+}
+
+function buildCalendarDays(anchor: Date, mode: "month" | "week"): Date[] {
+  const first =
+    mode === "month"
+      ? new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), 1))
+      : new Date(
+          Date.UTC(
+            anchor.getUTCFullYear(),
+            anchor.getUTCMonth(),
+            anchor.getUTCDate(),
+          ),
+        );
+  const mondayOffset = (first.getUTCDay() + 6) % 7;
+  first.setUTCDate(first.getUTCDate() - mondayOffset);
+  const dayCount = mode === "month" ? 42 : 7;
+  return Array.from({ length: dayCount }, (_, index) => {
+    const day = new Date(first);
+    day.setUTCDate(first.getUTCDate() + index);
+    return day;
+  });
 }
 
 function dueDateKey(value: string | null): string {
@@ -262,6 +313,8 @@ function Dashboard({
   projects,
   boardTasks,
   boardProjectId,
+  calendarTasks,
+  calendarLoading,
   assignedTasks,
   taskSummary,
   loading,
@@ -273,12 +326,15 @@ function Dashboard({
   onOpenTasks,
   onOpenBoard,
   onOpenTaskList,
+  onOpenCalendar,
   onSelectBoardProject,
   onBulkUpdateTasks,
+  onUpdateTaskDueDate,
   onGoOverview,
   onSelectOrganization,
   onLogout,
   onCreateTask,
+  onLoadProjectMembers,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -290,6 +346,8 @@ function Dashboard({
   projects: ProjectRecord[];
   boardTasks: BoardTask[];
   boardProjectId: string;
+  calendarTasks: BoardTask[];
+  calendarLoading: boolean;
   assignedTasks: AssignedTask[];
   taskSummary: MyTasksData["summary"];
   loading: boolean;
@@ -301,20 +359,21 @@ function Dashboard({
   onOpenTasks: () => Promise<void>;
   onOpenBoard: () => Promise<void>;
   onOpenTaskList: () => Promise<void>;
+  onOpenCalendar: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
     status: string,
   ) => Promise<void>;
+  onUpdateTaskDueDate: (
+    task: DueDateUpdateTarget,
+    dueDate: string | null,
+  ) => Promise<void>;
   onGoOverview: () => void;
   onSelectOrganization: (organizationId: string) => void;
   onLogout: () => void;
-  onCreateTask: (
-    projectId: string,
-    title: string,
-    priority: string,
-    dueDate?: string,
-  ) => Promise<void>;
+  onCreateTask: (projectId: string, task: CreateTaskInput) => Promise<void>;
+  onLoadProjectMembers: (projectId: string) => Promise<ProjectTaskMember[]>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -345,16 +404,65 @@ function Dashboard({
   const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
   const [bulkTaskStatus, setBulkTaskStatus] = useState("IN_PROGRESS");
   const [bulkUpdating, setBulkUpdating] = useState(false);
+  const [calendarDate, setCalendarDate] = useState(() => {
+    const now = new Date();
+    return new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  });
+  const [calendarMode, setCalendarMode] = useState<"month" | "week">("month");
+  const [calendarProjectFilter, setCalendarProjectFilter] = useState("ALL");
+  const [calendarPriorityFilter, setCalendarPriorityFilter] = useState("ALL");
+
+  useEffect(() => {
+    setCalendarProjectFilter("ALL");
+  }, [organizationId]);
   const [projectSubmitting, setProjectSubmitting] = useState(false);
   const [projectError, setProjectError] = useState("");
   const [taskTitle, setTaskTitle] = useState("");
+  const [taskDescription, setTaskDescription] = useState("");
   const [taskProjectId, setTaskProjectId] = useState(
     dashboard.projectProgress[0]?.id ?? "",
   );
+  const [taskAssigneeId, setTaskAssigneeId] = useState("");
+  const [taskMembers, setTaskMembers] = useState<ProjectTaskMember[]>([]);
+  const [taskMembersLoading, setTaskMembersLoading] = useState(false);
+  const [taskMembersError, setTaskMembersError] = useState("");
   const [taskPriority, setTaskPriority] = useState("NORMAL");
+  const [taskStatus, setTaskStatus] = useState("TODO");
+  const [taskStartDate, setTaskStartDate] = useState("");
   const [taskDueDate, setTaskDueDate] = useState("");
   const [taskSubmitting, setTaskSubmitting] = useState(false);
   const [taskError, setTaskError] = useState("");
+
+  useEffect(() => {
+    if (!showTaskForm || !taskProjectId) {
+      setTaskMembers([]);
+      return;
+    }
+    let current = true;
+    setTaskMembersLoading(true);
+    setTaskMembersError("");
+    setTaskAssigneeId("");
+    onLoadProjectMembers(taskProjectId)
+      .then((members) => {
+        if (current) setTaskMembers(members);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setTaskMembers([]);
+          setTaskMembersError(
+            cause instanceof Error
+              ? cause.message
+              : "Project members could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setTaskMembersLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadProjectMembers, showTaskForm, taskProjectId]);
   const role =
     organizations.find((organization) => organization.id === organizationId)
       ?.role ?? "TEAM_MEMBER";
@@ -515,6 +623,49 @@ function Dashboard({
     selectedTaskIds.includes(task.id),
   );
 
+  const visibleCalendarTasks = useMemo(() => {
+    const normalizedQuery = query.trim().toLowerCase();
+    return calendarTasks.filter(
+      (task) =>
+        (calendarProjectFilter === "ALL" ||
+          task.project.id === calendarProjectFilter) &&
+        (calendarPriorityFilter === "ALL" ||
+          task.priority === calendarPriorityFilter) &&
+        (!normalizedQuery ||
+          `${task.title} ${task.project.name} ${task.assignee?.name ?? ""}`
+            .toLowerCase()
+            .includes(normalizedQuery)),
+    );
+  }, [calendarPriorityFilter, calendarProjectFilter, calendarTasks, query]);
+  const calendarDays = useMemo(
+    () => buildCalendarDays(calendarDate, calendarMode),
+    [calendarDate, calendarMode],
+  );
+  const calendarTasksByDate = useMemo(
+    () =>
+      visibleCalendarTasks.reduce<Record<string, BoardTask[]>>(
+        (byDate, task) => {
+          if (!task.dueDate) return byDate;
+          const key = task.dueDate.slice(0, 10);
+          (byDate[key] ??= []).push(task);
+          return byDate;
+        },
+        {},
+      ),
+    [visibleCalendarTasks],
+  );
+  const undatedCalendarTasks = visibleCalendarTasks.filter(
+    (task) => task.dueDate === null,
+  );
+  const calendarHeading =
+    calendarMode === "month"
+      ? new Intl.DateTimeFormat(undefined, {
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        }).format(calendarDate)
+      : `${dateLabel(calendarDateKey(calendarDays[0]), "")} – ${dateLabel(calendarDateKey(calendarDays[6]), "")}`;
+
   const projectCounts = useMemo(
     () => ({
       active: projects.filter((project) => project.status === "ACTIVE").length,
@@ -549,14 +700,32 @@ function Dashboard({
     event.preventDefault();
     setTaskSubmitting(true);
     setTaskError("");
+    if (taskStartDate && taskDueDate && taskDueDate < taskStartDate) {
+      setTaskError("Due date must be on or after the start date.");
+      setTaskSubmitting(false);
+      return;
+    }
+    if (taskMembersError) {
+      setTaskError("Reload project members before creating this task.");
+      setTaskSubmitting(false);
+      return;
+    }
     try {
-      await onCreateTask(
-        taskProjectId,
-        taskTitle,
-        taskPriority,
-        taskDueDate || undefined,
-      );
+      await onCreateTask(taskProjectId, {
+        title: taskTitle.trim(),
+        description: taskDescription.trim() || undefined,
+        assigneeId: taskAssigneeId || undefined,
+        priority: taskPriority,
+        status: taskStatus,
+        startDate: taskStartDate || undefined,
+        dueDate: taskDueDate || undefined,
+      });
       setTaskTitle("");
+      setTaskDescription("");
+      setTaskAssigneeId("");
+      setTaskPriority("NORMAL");
+      setTaskStatus("TODO");
+      setTaskStartDate("");
       setTaskDueDate("");
       setShowTaskForm(false);
     } catch (cause) {
@@ -642,6 +811,34 @@ function Dashboard({
     }
   }
 
+  async function rescheduleTask(
+    task: DueDateUpdateTarget,
+    dueDate: string | null,
+  ) {
+    try {
+      await onUpdateTaskDueDate(task, dueDate);
+    } catch (cause) {
+      window.alert(
+        cause instanceof Error
+          ? cause.message
+          : "The task could not be rescheduled.",
+      );
+    }
+  }
+
+  function moveCalendar(amount: number) {
+    setCalendarDate((current) => {
+      const next = new Date(current);
+      if (calendarMode === "month") {
+        next.setUTCDate(1);
+        next.setUTCMonth(next.getUTCMonth() + amount);
+      } else {
+        next.setUTCDate(next.getUTCDate() + amount * 7);
+      }
+      return next;
+    });
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label="Main navigation">
@@ -701,7 +898,10 @@ function Dashboard({
             >
               <span className="nav-icon">☷</span>Task board
             </NavButton>
-            <NavButton disabled>
+            <NavButton
+              active={view === "calendar"}
+              onClick={() => void onOpenCalendar()}
+            >
               <span className="nav-icon">▤</span>Calendar
             </NavButton>
           </div>
@@ -778,13 +978,15 @@ function Dashboard({
             <strong>
               {view === "projects"
                 ? "Projects"
-                : view === "board"
-                  ? "Task board"
-                  : view === "list"
-                    ? "Tasks"
-                    : view === "tasks"
-                      ? "My tasks"
-                      : "Overview"}
+                : view === "calendar"
+                  ? "Task calendar"
+                  : view === "board"
+                    ? "Task board"
+                    : view === "list"
+                      ? "Tasks"
+                      : view === "tasks"
+                        ? "My tasks"
+                        : "Overview"}
             </strong>
           </div>
           <div className="topbar-actions">
@@ -821,17 +1023,21 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "board"
-                    ? "TASK BOARD"
-                    : view === "list"
-                      ? "TASK LIST"
-                      : view === "tasks"
-                        ? "MY WORK"
-                        : "OVERVIEW"}
+                  : view === "calendar"
+                    ? "TASK CALENDAR"
+                    : view === "board"
+                      ? "TASK BOARD"
+                      : view === "list"
+                        ? "TASK LIST"
+                        : view === "tasks"
+                          ? "MY WORK"
+                          : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "calendar" ? (
+                  "Task calendar"
                 ) : view === "board" ? (
                   "Task board"
                 ) : view === "list" ? (
@@ -847,13 +1053,15 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "board"
-                    ? "Plan and move project work through each stage."
-                    : view === "list"
-                      ? "Sort, filter, and update tasks across your project."
-                      : view === "tasks"
-                        ? "Your assigned work, due dates and current priorities."
-                        : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "calendar"
+                    ? "See upcoming work and reschedule tasks on the calendar."
+                    : view === "board"
+                      ? "Plan and move project work through each stage."
+                      : view === "list"
+                        ? "Sort, filter, and update tasks across your project."
+                        : view === "tasks"
+                          ? "Your assigned work, due dates and current priorities."
+                          : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -865,6 +1073,28 @@ function Dashboard({
                     type="button"
                   >
                     <span aria-hidden="true">＋</span> New project
+                  </button>
+                )}
+              </div>
+            ) : view === "calendar" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {visibleCalendarTasks.length} calendar tasks
+                </span>
+                {canCreateProject && (
+                  <button
+                    className="button button-primary"
+                    onClick={() => {
+                      setTaskProjectId(
+                        calendarProjectFilter !== "ALL"
+                          ? calendarProjectFilter
+                          : (projects[0]?.id ?? ""),
+                      );
+                      setShowTaskForm(true);
+                    }}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> Create task
                   </button>
                 )}
               </div>
@@ -1418,6 +1648,230 @@ function Dashboard({
                   />
                 )}
               </section>
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "calendar" ? (
+            <>
+              <section
+                className="panel calendar-toolbar"
+                aria-label="Calendar controls"
+              >
+                <div className="calendar-filters">
+                  <label>
+                    Project
+                    <select
+                      aria-label="Filter calendar by project"
+                      onChange={(event) =>
+                        setCalendarProjectFilter(event.target.value)
+                      }
+                      value={calendarProjectFilter}
+                    >
+                      <option value="ALL">All projects</option>
+                      {projects.map((project) => (
+                        <option key={project.id} value={project.id}>
+                          {project.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Priority
+                    <select
+                      aria-label="Filter calendar by priority"
+                      onChange={(event) =>
+                        setCalendarPriorityFilter(event.target.value)
+                      }
+                      value={calendarPriorityFilter}
+                    >
+                      <option value="ALL">All priorities</option>
+                      <option value="URGENT">Urgent</option>
+                      <option value="HIGH">High</option>
+                      <option value="NORMAL">Normal</option>
+                      <option value="LOW">Low</option>
+                    </select>
+                  </label>
+                </div>
+                <div className="calendar-navigation">
+                  <button
+                    className="button button-secondary"
+                    onClick={() => {
+                      const now = new Date();
+                      setCalendarDate(
+                        new Date(
+                          Date.UTC(
+                            now.getFullYear(),
+                            now.getMonth(),
+                            now.getDate(),
+                          ),
+                        ),
+                      );
+                    }}
+                    type="button"
+                  >
+                    Today
+                  </button>
+                  <button
+                    aria-label="Previous period"
+                    className="calendar-arrow"
+                    onClick={() => moveCalendar(-1)}
+                    type="button"
+                  >
+                    ‹
+                  </button>
+                  <button
+                    aria-label="Next period"
+                    className="calendar-arrow"
+                    onClick={() => moveCalendar(1)}
+                    type="button"
+                  >
+                    ›
+                  </button>
+                  <h2>{calendarHeading}</h2>
+                  <div
+                    className="calendar-view-toggle"
+                    role="group"
+                    aria-label="Calendar view"
+                  >
+                    <button
+                      aria-pressed={calendarMode === "month"}
+                      className={calendarMode === "month" ? "selected" : ""}
+                      onClick={() => setCalendarMode("month")}
+                      type="button"
+                    >
+                      Month
+                    </button>
+                    <button
+                      aria-pressed={calendarMode === "week"}
+                      className={calendarMode === "week" ? "selected" : ""}
+                      onClick={() => setCalendarMode("week")}
+                      type="button"
+                    >
+                      Week
+                    </button>
+                  </div>
+                </div>
+              </section>
+
+              {calendarLoading || projectsLoading ? (
+                <section className="panel portfolio-loading" role="status">
+                  Loading calendar tasks…
+                </section>
+              ) : (
+                <>
+                  <section
+                    className="calendar-panel panel"
+                    aria-label={`${calendarMode} task calendar`}
+                  >
+                    <div className="calendar-weekdays" aria-hidden="true">
+                      {calendarDays.slice(0, 7).map((day) => (
+                        <span key={calendarWeekdayLabel(day)}>
+                          {calendarWeekdayLabel(day)}
+                        </span>
+                      ))}
+                    </div>
+                    <div
+                      className={`calendar-days calendar-days-${calendarMode}`}
+                    >
+                      {calendarDays.map((day) => {
+                        const dayKey = calendarDateKey(day);
+                        const dayTasks = calendarTasksByDate[dayKey] ?? [];
+                        const outsideMonth =
+                          day.getUTCMonth() !== calendarDate.getUTCMonth();
+                        return (
+                          <section
+                            aria-label={`Tasks due ${dateLabel(dayKey)}`}
+                            className={`calendar-day-cell${outsideMonth && calendarMode === "month" ? " outside-month" : ""}${dayKey === localCalendarDateKey(new Date()) ? " is-today" : ""}`}
+                            key={dayKey}
+                            onDragOver={(event) => event.preventDefault()}
+                            onDrop={(event) => {
+                              event.preventDefault();
+                              const task = calendarTasks.find(
+                                (item) =>
+                                  item.id ===
+                                  event.dataTransfer.getData("text/plain"),
+                              );
+                              if (
+                                task?.canUpdate &&
+                                task.dueDate?.slice(0, 10) !== dayKey
+                              )
+                                void rescheduleTask(task, dayKey);
+                            }}
+                          >
+                            <header className="calendar-day-heading">
+                              <time dateTime={dayKey}>{day.getUTCDate()}</time>
+                              {dayTasks.length > 0 && (
+                                <span>{dayTasks.length}</span>
+                              )}
+                            </header>
+                            <div className="calendar-day-tasks">
+                              {dayTasks.map((task) => (
+                                <CalendarTaskCard
+                                  key={task.id}
+                                  onReschedule={(item, dueDate) =>
+                                    void rescheduleTask(item, dueDate)
+                                  }
+                                  task={task}
+                                />
+                              ))}
+                            </div>
+                          </section>
+                        );
+                      })}
+                    </div>
+                  </section>
+                  <section
+                    className="panel calendar-unscheduled"
+                    aria-label="Tasks without due dates"
+                  >
+                    <div className="panel-heading">
+                      <div>
+                        <h2>Unscheduled</h2>
+                        <p>Drag a task onto a date, or set one directly.</p>
+                      </div>
+                      <span className="panel-kicker">
+                        {undatedCalendarTasks.length} tasks
+                      </span>
+                    </div>
+                    <div
+                      className="calendar-unscheduled-list"
+                      onDragOver={(event) => event.preventDefault()}
+                      onDrop={(event) => {
+                        event.preventDefault();
+                        const task = calendarTasks.find(
+                          (item) =>
+                            item.id ===
+                            event.dataTransfer.getData("text/plain"),
+                        );
+                        if (task?.canUpdate && task.dueDate)
+                          void rescheduleTask(task, null);
+                      }}
+                    >
+                      {undatedCalendarTasks.length ? (
+                        undatedCalendarTasks.map((task) => (
+                          <CalendarTaskCard
+                            key={task.id}
+                            onReschedule={(item, dueDate) =>
+                              void rescheduleTask(item, dueDate)
+                            }
+                            task={task}
+                          />
+                        ))
+                      ) : (
+                        <p className="calendar-unscheduled-empty">
+                          No unscheduled tasks match these filters.
+                        </p>
+                      )}
+                    </div>
+                  </section>
+                </>
+              )}
               <footer className="page-footer">
                 <span>
                   WorkSphere <i>·</i> Project work, in good company.
@@ -2199,14 +2653,14 @@ function Dashboard({
           <section
             aria-labelledby="create-task-heading"
             aria-modal="true"
-            className="task-modal"
+            className="task-modal create-task-modal"
             role="dialog"
           >
             <div className="modal-heading">
               <div>
                 <span className="login-eyebrow">WORKSPACE TASK</span>
                 <h2 id="create-task-heading">Create a task</h2>
-                <p>Choose a project and add a task to its workflow.</p>
+                <p>Set scope, ownership, priority, status, and dates.</p>
               </div>
               <button
                 aria-label="Close dialog"
@@ -2243,6 +2697,17 @@ function Dashboard({
                   required
                   value={taskTitle}
                 />
+                <label htmlFor="task-description">
+                  Description <span className="optional-label">Optional</span>
+                </label>
+                <textarea
+                  id="task-description"
+                  maxLength={5000}
+                  onChange={(event) => setTaskDescription(event.target.value)}
+                  placeholder="Add context, acceptance criteria, or notes…"
+                  rows={3}
+                  value={taskDescription}
+                />
                 <div className="form-row">
                   <div>
                     <label htmlFor="task-priority">Priority</label>
@@ -2258,14 +2723,75 @@ function Dashboard({
                     </select>
                   </div>
                   <div>
+                    <label htmlFor="task-status">Status</label>
+                    <select
+                      id="task-status"
+                      onChange={(event) => setTaskStatus(event.target.value)}
+                      value={taskStatus}
+                    >
+                      <option value="TODO">To do</option>
+                      <option value="IN_PROGRESS">In progress</option>
+                      <option value="IN_REVIEW">In review</option>
+                      <option value="BLOCKED">Blocked</option>
+                      <option value="DONE">Done</option>
+                    </select>
+                  </div>
+                </div>
+                <label htmlFor="task-assignee">
+                  Assignee <span className="optional-label">Optional</span>
+                </label>
+                <select
+                  disabled={taskMembersLoading || Boolean(taskMembersError)}
+                  id="task-assignee"
+                  onChange={(event) => setTaskAssigneeId(event.target.value)}
+                  value={taskAssigneeId}
+                >
+                  <option value="">
+                    {taskMembersLoading
+                      ? "Loading project members…"
+                      : taskMembersError
+                        ? "Could not load project members"
+                        : "Unassigned"}
+                  </option>
+                  {taskMembers.map((member) => (
+                    <option key={member.id} value={member.id}>
+                      {member.name} · {member.email}
+                    </option>
+                  ))}
+                </select>
+                {taskMembersError && (
+                  <p className="form-error" role="alert">
+                    {taskMembersError}
+                  </p>
+                )}
+                <div className="form-row">
+                  <div>
+                    <label htmlFor="task-start">Start date</label>
+                    <input
+                      id="task-start"
+                      max={taskDueDate || undefined}
+                      onChange={(event) => setTaskStartDate(event.target.value)}
+                      type="date"
+                      value={taskStartDate}
+                    />
+                  </div>
+                  <div>
                     <label htmlFor="task-due">Due date</label>
                     <input
                       id="task-due"
+                      min={taskStartDate || undefined}
                       onChange={(event) => setTaskDueDate(event.target.value)}
                       type="date"
                       value={taskDueDate}
                     />
                   </div>
+                </div>
+                <div className="task-access-note">
+                  <span aria-hidden="true">◇</span>
+                  <p>
+                    Visibility follows project membership. Task changes are
+                    recorded in workspace activity.
+                  </p>
                 </div>
                 {taskError && (
                   <p className="form-error" role="alert">
@@ -2285,7 +2811,7 @@ function Dashboard({
                     disabled={taskSubmitting || !taskProjectId}
                     type="submit"
                   >
-                    {taskSubmitting ? "Creating…" : "Create task"}
+                    {taskSubmitting ? "Saving…" : "Create task"}
                   </button>
                 </div>
               </form>
@@ -2463,6 +2989,50 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
   );
 }
 
+function CalendarTaskCard({
+  task,
+  onReschedule,
+}: {
+  task: BoardTask;
+  onReschedule: (task: DueDateUpdateTarget, dueDate: string | null) => void;
+}) {
+  return (
+    <article
+      className={`calendar-task-card${task.canUpdate ? " is-draggable" : ""}`}
+      draggable={task.canUpdate}
+      onDragStart={(event) => {
+        event.dataTransfer.setData("text/plain", task.id);
+        event.dataTransfer.effectAllowed = "move";
+      }}
+    >
+      <div className="calendar-task-heading">
+        <span className={`kanban-status-dot ${statusTone(task.status)}`} />
+        <strong>{task.title}</strong>
+      </div>
+      <div className="calendar-task-meta">
+        <span
+          className={`priority-badge priority-${task.priority.toLowerCase()}`}
+        >
+          {displayRole(task.priority)}
+        </span>
+        <span title={task.assignee?.name ?? "Unassigned"}>
+          {task.assignee ? initials(task.assignee.name) : "—"}
+        </span>
+      </div>
+      <label className="calendar-reschedule-control">
+        <span className="visually-hidden">Due date for {task.title}</span>
+        <input
+          aria-label={`Reschedule ${task.title}`}
+          disabled={!task.canUpdate}
+          onChange={(event) => onReschedule(task, event.target.value || null)}
+          type="date"
+          value={task.dueDate?.slice(0, 10) ?? ""}
+        />
+      </label>
+    </article>
+  );
+}
+
 export default function Home() {
   const [screen, setScreen] = useState<Screen>("checking");
   const [view, setView] = useState<WorkspaceView>("overview");
@@ -2474,11 +3044,13 @@ export default function Home() {
   const [projects, setProjects] = useState<ProjectRecord[]>([]);
   const [boardProjectId, setBoardProjectId] = useState("");
   const [boardTasks, setBoardTasks] = useState<BoardTask[]>([]);
+  const [calendarTasks, setCalendarTasks] = useState<BoardTask[]>([]);
   const [myTasksData, setMyTasksData] = useState<MyTasksData>(emptyMyTasks);
   const [loading, setLoading] = useState(false);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [tasksLoading, setTasksLoading] = useState(false);
   const [boardLoading, setBoardLoading] = useState(false);
+  const [calendarLoading, setCalendarLoading] = useState(false);
   const [error, setError] = useState("");
   const selectedOrganization = organizations.find(
     (organization) => organization.id === organizationId,
@@ -2558,12 +3130,46 @@ export default function Home() {
     [],
   );
 
+  const loadCalendarTasks = useCallback(
+    async (
+      accessToken: string,
+      selectedOrganizationId: string,
+      projectRecords?: ProjectRecord[],
+    ) => {
+      setCalendarLoading(true);
+      setError("");
+      try {
+        const accessibleProjects =
+          projectRecords ??
+          (await api.projects(accessToken, selectedOrganizationId)).projects;
+        setProjects(accessibleProjects);
+        const taskResponses = await Promise.all(
+          accessibleProjects.map((project) =>
+            api.projectTasks(accessToken, selectedOrganizationId, project.id),
+          ),
+        );
+        setCalendarTasks(taskResponses.flatMap((response) => response.tasks));
+      } catch (cause) {
+        setCalendarTasks([]);
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : "Could not load calendar tasks.",
+        );
+      } finally {
+        setCalendarLoading(false);
+      }
+    },
+    [],
+  );
+
   const loadWorkspace = useCallback(
     async (accessToken: string, authUser: AuthUser) => {
       setToken(accessToken);
       setUser(authUser);
       setView("overview");
       setProjects([]);
+      setCalendarTasks([]);
       setBoardProjectId("");
       setBoardTasks([]);
       setMyTasksData(emptyMyTasks);
@@ -2630,6 +3236,7 @@ export default function Home() {
     setOrganizationId("");
     setDashboard(null);
     setProjects([]);
+    setCalendarTasks([]);
     setBoardProjectId("");
     setBoardTasks([]);
     setMyTasksData(emptyMyTasks);
@@ -2673,6 +3280,7 @@ export default function Home() {
         setProjectsLoading(false);
       }
     }
+    if (view === "calendar") await loadCalendarTasks(token, nextOrganizationId);
   }
 
   async function handleOpenProjects() {
@@ -2725,6 +3333,11 @@ export default function Home() {
     await openProjectTaskView("list");
   }
 
+  async function handleOpenCalendar() {
+    setView("calendar");
+    await loadCalendarTasks(token, organizationId);
+  }
+
   async function handleSelectBoardProject(projectId: string) {
     setBoardProjectId(projectId);
     await loadBoardTasks(token, organizationId, projectId);
@@ -2742,21 +3355,25 @@ export default function Home() {
     await loadDashboard(token, organizationId);
   }
 
-  async function handleCreateTask(
-    projectId: string,
-    title: string,
-    priority: string,
-    dueDate?: string,
-  ) {
-    await api.createTask(token, organizationId, projectId, {
-      title,
-      priority,
-      dueDate,
-    });
+  async function handleCreateTask(projectId: string, task: CreateTaskInput) {
+    await api.createTask(token, organizationId, projectId, task);
     await loadDashboard(token, organizationId);
     if ((view === "board" || view === "list") && projectId === boardProjectId)
       await loadBoardTasks(token, organizationId, projectId);
+    if (view === "calendar") await loadCalendarTasks(token, organizationId);
   }
+
+  const handleLoadProjectMembers = useCallback(
+    async (projectId: string) => {
+      const response = await api.projectMembers(
+        token,
+        organizationId,
+        projectId,
+      );
+      return response.members;
+    },
+    [organizationId, token],
+  );
 
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
@@ -2806,6 +3423,32 @@ export default function Home() {
         await loadBoardTasks(token, organizationId, boardProjectId);
         throw new Error(
           "One or more selected tasks changed elsewhere. The latest versions have been loaded; review and try again.",
+        );
+      }
+      throw cause;
+    }
+  }
+
+  async function handleUpdateTaskDueDate(
+    task: DueDateUpdateTarget,
+    dueDate: string | null,
+  ) {
+    try {
+      await api.updateTaskDueDate(
+        token,
+        organizationId,
+        task.project.id,
+        task.id,
+        dueDate,
+        task.version,
+      );
+      await loadCalendarTasks(token, organizationId);
+      await loadDashboard(token, organizationId);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await loadCalendarTasks(token, organizationId);
+        throw new Error(
+          "This task changed elsewhere. The calendar has been refreshed; please try again.",
         );
       }
       throw cause;
@@ -2876,6 +3519,8 @@ export default function Home() {
         projects={projects}
         boardTasks={boardTasks}
         boardProjectId={boardProjectId}
+        calendarTasks={calendarTasks}
+        calendarLoading={calendarLoading}
         assignedTasks={myTasksData.tasks}
         taskSummary={myTasksData.summary}
         loading={loading}
@@ -2887,10 +3532,13 @@ export default function Home() {
         onOpenTasks={handleOpenTasks}
         onOpenBoard={handleOpenBoard}
         onOpenTaskList={handleOpenTaskList}
+        onOpenCalendar={handleOpenCalendar}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
+        onUpdateTaskDueDate={handleUpdateTaskDueDate}
         onGoOverview={() => setView("overview")}
         onCreateTask={handleCreateTask}
+        onLoadProjectMembers={handleLoadProjectMembers}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

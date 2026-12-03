@@ -11,7 +11,7 @@ app.disable("x-powered-by");
 app.use(helmet());
 app.use(
   cors({
-    origin: process.env.WEB_ORIGIN ?? "http://localhost:3000",
+    origin: process.env.WEB_ORIGIN ?? "http://localhost:3001",
     credentials: true,
   }),
 );

@@ -305,6 +305,7 @@ model Task {
   description    String?
   status         TaskStatus   @default(TODO)
   priority       TaskPriority @default(NORMAL)
+  startDate      DateTime?
   dueDate        DateTime?
   completedAt    DateTime?
   position       Int          @default(0)

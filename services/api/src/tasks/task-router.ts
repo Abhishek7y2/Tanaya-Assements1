@@ -103,6 +103,7 @@ taskRouter.get(
         title: true,
         status: true,
         priority: true,
+        startDate: true,
         dueDate: true,
         completedAt: true,
         version: true,
@@ -157,6 +158,7 @@ taskRouter.get(
           title: task.title,
           status: task.status,
           priority: task.priority,
+          startDate: task.startDate,
           dueDate: task.dueDate,
           completedAt: task.completedAt,
           version: task.version,
@@ -177,12 +179,15 @@ taskRouter.get(
   },
 );
 
-function parseOptionalDate(value: unknown): Date | undefined | null {
-  if (value === undefined) return undefined;
+function parseDateOnly(value: unknown): Date | null | undefined {
   if (value === null || value === "") return null;
-  if (typeof value !== "string") return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value))
+    return undefined;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) &&
+    date.toISOString().slice(0, 10) === value
+    ? date
+    : undefined;
 }
 
 class BulkTaskUpdateError extends Error {
@@ -351,6 +356,43 @@ taskRouter.patch(
 );
 
 taskRouter.get(
+  "/:organizationId/projects/:projectId/members",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const memberships = await prisma.projectMembership.findMany({
+      where: { organizationId, projectId },
+      select: {
+        accessRole: true,
+        member: {
+          select: {
+            status: true,
+            user: { select: { id: true, name: true, email: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+    res.status(200).json({
+      data: {
+        members: memberships
+          .filter(({ member }) => member.status === MembershipStatus.ACTIVE)
+          .map(({ accessRole, member }) => ({
+            ...member.user,
+            accessRole,
+          })),
+      },
+    });
+  },
+);
+
+taskRouter.get(
   "/:organizationId/projects/:projectId/tasks",
   requireAuth,
   requireOrganization,
@@ -372,12 +414,14 @@ taskRouter.get(
         description: true,
         status: true,
         priority: true,
+        startDate: true,
         dueDate: true,
         completedAt: true,
         position: true,
         version: true,
         createdAt: true,
         updatedAt: true,
+        project: { select: { id: true, name: true } },
         assignee: {
           select: { user: { select: { id: true, name: true, email: true } } },
         },
@@ -394,6 +438,122 @@ taskRouter.get(
         })),
       },
     });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/tasks/:taskId/due-date",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const body: unknown = req.body;
+    const dueDateValue =
+      typeof body === "object" && body !== null && "dueDate" in body
+        ? body.dueDate
+        : undefined;
+    const expectedVersion =
+      typeof body === "object" && body !== null && "expectedVersion" in body
+        ? body.expectedVersion
+        : undefined;
+    const dueDate = parseDateOnly(dueDateValue);
+    if (
+      dueDate === undefined ||
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide a valid YYYY-MM-DD dueDate (or null) and positive expectedVersion.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true, dueDate: true, version: true },
+      });
+      if (!current) return { kind: "not-found" as const };
+      if (current.version !== expectedVersion) {
+        return { kind: "conflict" as const, currentVersion: current.version };
+      }
+
+      const updated = await tx.task.updateMany({
+        where: {
+          id: taskId,
+          organizationId,
+          projectId,
+          version: expectedVersion,
+        },
+        data: {
+          dueDate,
+          version: { increment: 1 },
+        },
+      });
+      if (updated.count !== 1) return { kind: "conflict" as const };
+
+      const task = await tx.task.findFirstOrThrow({
+        where: { id: taskId, organizationId, projectId },
+        select: {
+          id: true,
+          title: true,
+          dueDate: true,
+          version: true,
+          updatedAt: true,
+        },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          action: ActivityAction.TASK_UPDATED,
+          details: {
+            previousDueDate: current.dueDate?.toISOString() ?? null,
+            dueDate: task.dueDate?.toISOString() ?? null,
+            version: task.version,
+          },
+        },
+      });
+      return { kind: "updated" as const, task };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "TASK_NOT_FOUND",
+          message: "The requested task was not found.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "conflict") {
+      res.status(409).json({
+        error: {
+          code: "VERSION_CONFLICT",
+          message:
+            "The task changed since it was loaded. Refresh and retry with the latest version.",
+          currentVersion: result.currentVersion,
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({ data: { task: result.task } });
   },
 );
 
@@ -423,39 +583,62 @@ taskRouter.post(
       "title" in body && typeof body.title === "string"
         ? body.title.trim()
         : "";
+    const descriptionValue =
+      "description" in body ? body.description : undefined;
     const description =
-      "description" in body && typeof body.description === "string"
-        ? body.description.trim()
+      typeof descriptionValue === "string"
+        ? descriptionValue.trim()
         : undefined;
     const priorityValue =
       "priority" in body ? body.priority : TaskPriority.NORMAL;
     const priority = Object.values(TaskPriority).find(
       (value) => value === priorityValue,
     );
+    const statusValue = "status" in body ? body.status : TaskStatus.TODO;
+    const status = Object.values(TaskStatus).find(
+      (value) => value === statusValue,
+    );
+    const assigneeValue = "assigneeId" in body ? body.assigneeId : undefined;
     const assigneeId =
-      "assigneeId" in body && typeof body.assigneeId === "string"
-        ? body.assigneeId
+      typeof assigneeValue === "string" && assigneeValue.trim()
+        ? assigneeValue.trim()
         : undefined;
     const milestoneId =
       "milestoneId" in body && typeof body.milestoneId === "string"
         ? body.milestoneId
         : undefined;
-    const dueDate = parseOptionalDate(
-      "dueDate" in body ? body.dueDate : undefined,
-    );
+    const startDateValue = "startDate" in body ? body.startDate : undefined;
+    const dueDateValue = "dueDate" in body ? body.dueDate : undefined;
+    const parsedStartDate = parseDateOnly(startDateValue);
+    const parsedDueDate = parseDateOnly(dueDateValue);
+    const validStartDate =
+      startDateValue === undefined || parsedStartDate !== undefined;
+    const validDueDate =
+      dueDateValue === undefined || parsedDueDate !== undefined;
+    const startDate = parsedStartDate ?? null;
+    const dueDate = parsedDueDate ?? null;
 
     if (
       !title ||
       title.length > 200 ||
+      (descriptionValue !== undefined &&
+        descriptionValue !== null &&
+        typeof descriptionValue !== "string") ||
       (description !== undefined && description.length > 5000) ||
+      (assigneeValue !== undefined &&
+        assigneeValue !== null &&
+        typeof assigneeValue !== "string") ||
       !priority ||
-      dueDate === null
+      !status ||
+      !validStartDate ||
+      !validDueDate ||
+      (startDate && dueDate && startDate > dueDate)
     ) {
       res.status(400).json({
         error: {
           code: "INVALID_REQUEST",
           message:
-            "Provide a title up to 200 characters, description up to 5000 characters, valid priority, and valid due date.",
+            "Provide a title up to 200 characters, description up to 5000 characters, valid status and priority, and valid dates with the due date on or after the start date.",
           requestId: res.locals.requestId,
         },
       });
@@ -480,20 +663,19 @@ taskRouter.post(
     }
 
     if (assigneeId) {
-      const assignee = await prisma.membership.findFirst({
+      const assignee = await prisma.projectMembership.findFirst({
         where: {
+          projectId,
           userId: assigneeId,
           organizationId,
-          status: MembershipStatus.ACTIVE,
         },
-        select: { id: true },
+        select: { member: { select: { status: true } } },
       });
-      if (!assignee) {
+      if (!assignee || assignee.member.status !== MembershipStatus.ACTIVE) {
         res.status(400).json({
           error: {
             code: "INVALID_ASSIGNEE",
-            message:
-              "The assignee must be an active member of this organization.",
+            message: "The assignee must be an active member of this project.",
             requestId: res.locals.requestId,
           },
         });
@@ -515,8 +697,11 @@ taskRouter.post(
           createdById: auth.userId,
           title,
           description,
+          status,
           priority,
+          startDate,
           dueDate,
+          completedAt: status === TaskStatus.DONE ? new Date() : null,
           position: (highestPosition._max.position ?? -1) + 1,
         },
         select: {
@@ -525,10 +710,16 @@ taskRouter.post(
           description: true,
           status: true,
           priority: true,
+          startDate: true,
           dueDate: true,
+          completedAt: true,
           version: true,
           position: true,
           createdAt: true,
+          project: { select: { id: true, name: true } },
+          assignee: {
+            select: { user: { select: { id: true, name: true, email: true } } },
+          },
         },
       });
       await tx.activityEvent.create({
@@ -538,12 +729,23 @@ taskRouter.post(
           projectId,
           taskId: created.id,
           action: ActivityAction.TASK_CREATED,
-          details: { title: created.title, assigneeId: assigneeId ?? null },
+          details: {
+            title: created.title,
+            status: created.status,
+            priority: created.priority,
+            assigneeId: assigneeId ?? null,
+            startDate: created.startDate?.toISOString() ?? null,
+            dueDate: created.dueDate?.toISOString() ?? null,
+          },
         },
       });
       return created;
     });
-    res.status(201).json({ data: { task } });
+    res.status(201).json({
+      data: {
+        task: { ...task, assignee: task.assignee?.user ?? null },
+      },
+    });
   },
 );
 

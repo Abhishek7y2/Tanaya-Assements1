@@ -38,7 +38,7 @@ erDiagram
 
 - Membership is unique per `(userId, organizationId)`; membership has an explicit role and status.
 - Invitations are indexed by `(organizationId, email, status)` and by `(status, expiresAt)`; duplicate-active-invite handling belongs in a transaction because status/expiry rules are business logic.
-- Tasks have a monotonically increasing `version` for optimistic concurrency. Updates must compare the expected version and return a conflict on stale writes; update and activity/outbox creation belong in one transaction.
+- Tasks have optional `startDate`/`dueDate` values and a monotonically increasing `version` for optimistic concurrency. Updates must compare the expected version and return a conflict on stale writes; update and activity/outbox creation belong in one transaction.
 - Task indexes cover common tenant-scoped status/due-date, assignee/status, project/position, and parent lookups. Project, milestone, comments, attachments, events, and audits have tenant/time/status indexes.
 - Comments and attachments keep their organization ID and have composite foreign keys to the task to prevent cross-tenant attachment.
 - Schema does not decide application retention, soft deletion, or organization lifecycle behavior. Those are explicit domain/API policies.

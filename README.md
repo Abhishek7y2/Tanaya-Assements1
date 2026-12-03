@@ -39,7 +39,7 @@ npm run dev --workspace web
 npm run dev --workspace @worksphere/api
 ```
 
-The web preview is at `http://localhost:3000`; API liveness is at `http://localhost:4000/api/v1/health/live`. The API exposes login/refresh/logout/me, organization memberships, and tenant-scoped project list/create routes. See [`services/api/README.md`](services/api/README.md) for auth configuration and route details.
+The web preview is at `http://localhost:3001`; API liveness is at `http://localhost:4000/api/v1/health/live`. The API exposes login/refresh/logout/me, organization memberships, and tenant-scoped project list/create routes. See [`services/api/README.md`](services/api/README.md) for auth configuration and route details.
 
 Install and run the Python service:
 

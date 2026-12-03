@@ -74,7 +74,7 @@ function readRefreshCookie(req: Request): string | null {
 
 function validOrigin(req: Request, res: Response): boolean {
   const origin = req.header("origin");
-  const expected = process.env.WEB_ORIGIN ?? "http://localhost:3000";
+  const expected = process.env.WEB_ORIGIN ?? "http://localhost:3001";
   if (!origin || origin === expected) return true;
   res.status(403).json({
     error: {

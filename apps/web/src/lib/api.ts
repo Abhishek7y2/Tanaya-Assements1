@@ -81,13 +81,22 @@ export type CreatedProject = Pick<
 export interface RecentTask {
   id: string;
   title: string;
+  description?: string | null;
   status: string;
   priority: string;
+  startDate: string | null;
   dueDate: string | null;
   updatedAt: string;
   version: number;
   project: { id: string; name: string };
   assignee: { id: string; name: string } | null;
+}
+
+export interface ProjectTaskMember {
+  id: string;
+  name: string;
+  email: string;
+  accessRole: string;
 }
 
 export interface AssignedTask extends Omit<RecentTask, "assignee"> {
@@ -230,6 +239,12 @@ export const api = {
       { token },
     );
   },
+  projectMembers(token: string, organizationId: string, projectId: string) {
+    return request<{ members: ProjectTaskMember[] }>(
+      `/organizations/${organizationId}/projects/${projectId}/members`,
+      { token },
+    );
+  },
   createProject(
     token: string,
     organizationId: string,
@@ -249,7 +264,15 @@ export const api = {
     token: string,
     organizationId: string,
     projectId: string,
-    data: { title: string; priority: string; dueDate?: string },
+    data: {
+      title: string;
+      description?: string;
+      priority: string;
+      status?: string;
+      assigneeId?: string;
+      startDate?: string;
+      dueDate?: string;
+    },
   ) {
     return request<{ task: RecentTask }>(
       `/organizations/${organizationId}/projects/${projectId}/tasks`,
@@ -283,6 +306,24 @@ export const api = {
     return request<{ updatedCount: number }>(
       `/organizations/${organizationId}/projects/${projectId}/tasks/bulk-status`,
       { token, method: "PATCH", body: { tasks, status } },
+    );
+  },
+  updateTaskDueDate(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    dueDate: string | null,
+    expectedVersion: number,
+  ) {
+    return request<{
+      task: Pick<
+        BoardTask,
+        "id" | "title" | "dueDate" | "version" | "updatedAt"
+      >;
+    }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/due-date`,
+      { token, method: "PATCH", body: { dueDate, expectedVersion } },
     );
   },
 };

@@ -15,9 +15,11 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `GET /api/v1/organizations/:organizationId/dashboard` — access-scoped dashboard KPIs, project progress, task distribution and recent activity.
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
 - `POST /api/v1/organizations/:organizationId/projects` — create a project with optional description/start/due dates (OWNER or PROJECT_MANAGER only).
-- `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks` — list project tasks for organization/project-authorized users, including the caller’s status-update permission for each task.
-- `POST /api/v1/organizations/:organizationId/projects/:projectId/tasks` — create a task for a project contributor or manager.
+- `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks` — list project tasks for organization/project-authorized users, including project metadata and the caller’s update permission for each task.
+- `GET /api/v1/organizations/:organizationId/projects/:projectId/members` — list active project members available for task assignment.
+- `POST /api/v1/organizations/:organizationId/projects/:projectId/tasks` — create a task for a project contributor or manager, including description, project-member assignee, status, priority, and optional start/due dates.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/status` — update task status with `expectedVersion`; stale updates return `409 VERSION_CONFLICT`.
+- `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/due-date` — update or clear a task due date (`YYYY-MM-DD` or `null`) with `expectedVersion`; records activity and rejects stale updates.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/bulk-status` — atomically update 1–100 project tasks, each with an `expectedVersion`; stale updates roll back the entire batch and return `409 VERSION_CONFLICT`.
 - Unknown paths return a safe `NOT_FOUND` response with a request ID.
 

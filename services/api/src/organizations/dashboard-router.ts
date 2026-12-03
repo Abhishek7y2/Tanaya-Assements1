@@ -99,6 +99,7 @@ dashboardRouter.get(
               title: true,
               status: true,
               priority: true,
+              startDate: true,
               dueDate: true,
               version: true,
               updatedAt: true,
