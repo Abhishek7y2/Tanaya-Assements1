@@ -2,6 +2,7 @@ import {
   ActivityAction,
   MembershipStatus,
   MilestoneStatus,
+  NotificationType,
   OrganizationRole,
   ProjectAccessRole,
   ProjectStatus,
@@ -18,6 +19,8 @@ import {
 import multer from "multer";
 import { prisma } from "../db/prisma.js";
 import { getAttachmentStorage } from "../storage/attachment-storage.js";
+import { createNotification } from "../notifications/notification-service.js";
+import { enqueueNotificationDelivery } from "../notifications/notification-queue.js";
 import {
   requireAuth,
   requireOrganization,
@@ -2357,6 +2360,7 @@ taskRouter.patch(
           details: { changes, version: task.version },
         },
       });
+      let notificationDeliveryId: string | undefined;
       if ("assigneeId" in changes) {
         await tx.activityEvent.create({
           data: {
@@ -2372,6 +2376,20 @@ taskRouter.patch(
             },
           },
         });
+        if (assigneeId) {
+          const createdNotification = await createNotification(tx, {
+            organizationId,
+            recipientUserId: assigneeId,
+            actorId: auth.userId,
+            projectId,
+            taskId,
+            type: NotificationType.TASK_ASSIGNED,
+            title: "Task assigned to you",
+            body: current.title,
+            idempotencyKey: `task-assigned:${taskId}:${assigneeId}:v${task.version}`,
+          });
+          notificationDeliveryId = createdNotification?.deliveryId;
+        }
       }
       if (changes.status?.to === TaskStatus.DONE) {
         await tx.activityEvent.create({
@@ -2385,7 +2403,7 @@ taskRouter.patch(
           },
         });
       }
-      return { kind: "updated" as const, task };
+      return { kind: "updated" as const, task, notificationDeliveryId };
     });
 
     if (result.kind === "not-found") {
@@ -2429,6 +2447,9 @@ taskRouter.patch(
         },
       });
       return;
+    }
+    if (result.kind === "updated" && result.notificationDeliveryId) {
+      await enqueueNotificationDelivery(result.notificationDeliveryId);
     }
     res.status(200).json({
       data: {
@@ -2573,9 +2594,23 @@ taskRouter.post(
           },
         ],
       });
+      const createdNotification = assigneeId
+        ? await createNotification(tx, {
+            organizationId,
+            recipientUserId: assigneeId,
+            actorId: auth.userId,
+            projectId,
+            taskId: subtask.id,
+            type: NotificationType.TASK_ASSIGNED,
+            title: "Subtask assigned to you",
+            body: subtask.title,
+            idempotencyKey: `task-assigned:${subtask.id}:${assigneeId}:v1`,
+          })
+        : null;
       return {
         kind: "created" as const,
         subtask: { ...subtask, assignee: subtask.assignee?.user ?? null },
+        notificationDeliveryId: createdNotification?.deliveryId,
       };
     });
 
@@ -2608,6 +2643,9 @@ taskRouter.post(
         },
       });
       return;
+    }
+    if (result.kind === "created" && result.notificationDeliveryId) {
+      await enqueueNotificationDelivery(result.notificationDeliveryId);
     }
     res.status(201).json({ data: { subtask: result.subtask } });
   },
@@ -2928,7 +2966,7 @@ taskRouter.post(
     const result = await prisma.$transaction(async (tx) => {
       const task = await tx.task.findFirst({
         where: { id: taskId, organizationId, projectId },
-        select: { id: true },
+        select: { id: true, title: true, assigneeId: true },
       });
       if (!task) return { kind: "not-found" as const };
 
@@ -3013,7 +3051,46 @@ taskRouter.post(
           },
         },
       });
-      return { kind: "created" as const, comment };
+
+      const notificationDeliveryIds: string[] = [];
+      const mentionedUserIds = mentionUserIds.filter(
+        (userId) => userId !== auth.userId,
+      );
+      for (const userId of mentionedUserIds) {
+        const createdNotification = await createNotification(tx, {
+          organizationId,
+          recipientUserId: userId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          type: NotificationType.TASK_MENTIONED,
+          title: "You were mentioned in a comment",
+          body: comment.body.slice(0, 200),
+          idempotencyKey: `comment-mentioned:${comment.id}:${userId}`,
+        });
+        if (createdNotification)
+          notificationDeliveryIds.push(createdNotification.deliveryId);
+      }
+      if (
+        task.assigneeId &&
+        task.assigneeId !== auth.userId &&
+        !mentionedUserIds.includes(task.assigneeId)
+      ) {
+        const createdNotification = await createNotification(tx, {
+          organizationId,
+          recipientUserId: task.assigneeId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          type: NotificationType.TASK_COMMENT_ADDED,
+          title: "New comment on your task",
+          body: task.title,
+          idempotencyKey: `comment-added:${comment.id}:${task.assigneeId}`,
+        });
+        if (createdNotification)
+          notificationDeliveryIds.push(createdNotification.deliveryId);
+      }
+      return { kind: "created" as const, comment, notificationDeliveryIds };
     });
 
     if (result.kind === "not-found") return sendTaskNotFound(res);
@@ -3046,6 +3123,13 @@ taskRouter.post(
         },
       });
       return;
+    }
+    if (result.kind === "created") {
+      await Promise.all(
+        result.notificationDeliveryIds.map((deliveryId) =>
+          enqueueNotificationDelivery(deliveryId),
+        ),
+      );
     }
     res.status(201).json({
       data: {
@@ -3990,11 +4074,30 @@ taskRouter.post(
           },
         },
       });
-      return created;
+      const createdNotification = assigneeId
+        ? await createNotification(tx, {
+            organizationId,
+            recipientUserId: assigneeId,
+            actorId: auth.userId,
+            projectId,
+            taskId: created.id,
+            type: NotificationType.TASK_ASSIGNED,
+            title: "Task assigned to you",
+            body: created.title,
+            idempotencyKey: `task-assigned:${created.id}:${assigneeId}:v1`,
+          })
+        : null;
+      return {
+        task: created,
+        notificationDeliveryId: createdNotification?.deliveryId,
+      };
     });
+    if (task.notificationDeliveryId) {
+      await enqueueNotificationDelivery(task.notificationDeliveryId);
+    }
     res.status(201).json({
       data: {
-        task: { ...task, assignee: task.assignee?.user ?? null },
+        task: { ...task.task, assignee: task.task.assignee?.user ?? null },
       },
     });
   },

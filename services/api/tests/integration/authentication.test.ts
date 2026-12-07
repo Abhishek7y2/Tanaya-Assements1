@@ -10,6 +10,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { app } from "../../src/app.js";
 import { hashPassword } from "../../src/security/password.js";
 import { verifyAccessToken } from "../../src/security/tokens.js";
+import { enqueueNotificationDelivery } from "../../src/notifications/notification-queue.js";
+import { processNotificationDelivery } from "../../src/notifications/notification-processor.js";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl)
@@ -1991,6 +1993,155 @@ describe("authentication and organization authorization", () => {
         "ANALYTICS_UNAVAILABLE",
       );
 
+      const memberNotifications = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/notifications`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(memberNotifications.status).toBe(200);
+      expect(memberNotifications.body.data.notifications).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "TASK_ASSIGNED",
+            title: "Task assigned to you",
+            body: "Ship task workflow",
+          }),
+        ]),
+      );
+
+      const unreadBeforeMention = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/notifications/unread-count`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(unreadBeforeMention.status).toBe(200);
+      const unreadCountBeforeMention = unreadBeforeMention.body.data
+        .count as number;
+      expect(unreadCountBeforeMention).toBeGreaterThan(0);
+
+      const mentionComment = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          body: "@Test Member please review this update",
+          mentionUserIds: [member.id],
+        });
+      expect(mentionComment.status).toBe(201);
+
+      const notificationsAfterMention = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/notifications?unreadOnly=true`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      const mentionNotification =
+        notificationsAfterMention.body.data.notifications.find(
+          (notification: { type: string }) =>
+            notification.type === "TASK_MENTIONED",
+        );
+      expect(mentionNotification).toMatchObject({
+        title: "You were mentioned in a comment",
+        body: "@Test Member please review this update",
+        readAt: null,
+      });
+
+      const ownerMarksMemberNotification = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/notifications/${mentionNotification.id}/read`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ read: true });
+      expect(ownerMarksMemberNotification.status).toBe(404);
+
+      const memberMarksNotification = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/notifications/${mentionNotification.id}/read`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ read: true });
+      expect(memberMarksNotification.status).toBe(200);
+      expect(
+        memberMarksNotification.body.data.notification.readAt,
+      ).toBeTruthy();
+
+      const unreadAfterMarkRead = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/notifications/unread-count`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      // The mention added one unread notification and marking it read removed it.
+      expect(
+        unreadCountBeforeMention - unreadAfterMarkRead.body.data.count,
+      ).toBe(0);
+
+      const mentionDelivery = await prisma.notificationDelivery.findFirst({
+        where: { notificationId: mentionNotification.id },
+      });
+      expect(mentionDelivery).not.toBeNull();
+      expect(await processNotificationDelivery(mentionDelivery!.id)).toBe(
+        "sent",
+      );
+      expect(await processNotificationDelivery(mentionDelivery!.id)).toBe(
+        "already-sent",
+      );
+      const processedDelivery = await prisma.notificationDelivery.findUnique({
+        where: { id: mentionDelivery!.id },
+      });
+      expect(processedDelivery).toMatchObject({ status: "SENT", attempts: 1 });
+      expect(await enqueueNotificationDelivery(mentionDelivery!.id)).toBe(
+        false,
+      );
+
+      const selfAssignedTask = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ title: "Owner self assigned", assigneeId: owner.id });
+      expect(selfAssignedTask.status).toBe(201);
+      const selfAssignedTaskId = selfAssignedTask.body.data.task.id as string;
+      expect(
+        await prisma.notification.count({
+          where: {
+            organizationId: orgA.id,
+            userId: owner.id,
+            taskId: selfAssignedTaskId,
+          },
+        }),
+      ).toBe(0);
+
+      const taskReassignedToMember = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ assigneeId: member.id, expectedVersion: 7 });
+      expect(taskReassignedToMember.status).toBe(200);
+      expect(taskReassignedToMember.body.data.task.version).toBe(8);
+
+      const assigneeComment = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ body: "Assignee update without a mention" });
+      expect(assigneeComment.status).toBe(201);
+
+      const notificationsAfterAssigneeComment = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/notifications?unreadOnly=true`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(notificationsAfterAssigneeComment.body.data.notifications).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: "TASK_ASSIGNED" }),
+          expect.objectContaining({
+            type: "TASK_COMMENT_ADDED",
+            title: "New comment on your task",
+          }),
+        ]),
+      );
+
+      const markAllNotificationsRead = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/notifications/read-all`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(markAllNotificationsRead.status).toBe(200);
+      expect(markAllNotificationsRead.body.data.updated).toBeGreaterThan(0);
+
+      const unreadAfterMarkAll = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/notifications/unread-count`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(unreadAfterMarkAll.body.data.count).toBe(0);
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);
@@ -2083,6 +2234,12 @@ describe("authentication and organization authorization", () => {
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.team.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.notificationDelivery.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.notification.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.projectMembership.deleteMany({

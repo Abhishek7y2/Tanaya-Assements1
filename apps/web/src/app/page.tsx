@@ -29,6 +29,7 @@ import {
   type ProjectTaskMember,
   type ProjectUpdateInput,
   type MyTasksData,
+  type NotificationRecord,
   type RecentTask,
   type CreateSubtaskInput,
   type CreateTaskCommentInput,
@@ -52,7 +53,8 @@ type WorkspaceView =
   | "milestones"
   | "members"
   | "teams"
-  | "analytics";
+  | "analytics"
+  | "notifications";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -617,6 +619,7 @@ function Dashboard({
   onOpenMembers,
   onOpenTeams,
   onOpenAnalytics,
+  onOpenNotifications,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -660,6 +663,10 @@ function Dashboard({
   onAddTeamMember,
   onRemoveTeamMember,
   onLoadAnalytics,
+  onLoadNotifications,
+  onLoadUnreadNotificationCount,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -689,6 +696,7 @@ function Dashboard({
   onOpenMembers: () => Promise<void>;
   onOpenTeams: () => Promise<void>;
   onOpenAnalytics: () => Promise<void>;
+  onOpenNotifications: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -812,6 +820,10 @@ function Dashboard({
   onAddTeamMember: (teamId: string, userId: string) => Promise<void>;
   onRemoveTeamMember: (teamId: string, userId: string) => Promise<void>;
   onLoadAnalytics: (rangeDays: number) => Promise<AnalyticsData>;
+  onLoadNotifications: (unreadOnly: boolean) => Promise<NotificationRecord[]>;
+  onLoadUnreadNotificationCount: () => Promise<number>;
+  onMarkNotificationRead: (notificationId: string) => Promise<void>;
+  onMarkAllNotificationsRead: () => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -987,6 +999,13 @@ function Dashboard({
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState("");
   const [analyticsRetry, setAnalyticsRetry] = useState(0);
+  const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsError, setNotificationsError] = useState("");
+  const [notificationsRetry, setNotificationsRetry] = useState(0);
+  const [notificationsUnreadOnly, setNotificationsUnreadOnly] = useState(false);
+  const [notificationActionId, setNotificationActionId] = useState("");
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
   const [projectStatusFilter, setProjectStatusFilter] = useState("ALL");
   const [taskListFilter, setTaskListFilter] = useState("ALL");
   const [boardPriorityFilter, setBoardPriorityFilter] = useState("ALL");
@@ -1482,6 +1501,52 @@ function Dashboard({
       current = false;
     };
   }, [analyticsRangeDays, analyticsRetry, onLoadAnalytics, view]);
+
+  useEffect(() => {
+    let current = true;
+    onLoadUnreadNotificationCount()
+      .then((count) => {
+        if (current) setUnreadNotificationCount(count);
+      })
+      .catch(() => {
+        if (current) setUnreadNotificationCount(0);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadUnreadNotificationCount, organizationId]);
+
+  useEffect(() => {
+    if (view !== "notifications") {
+      setNotifications([]);
+      setNotificationsError("");
+      return;
+    }
+    let current = true;
+    setNotifications([]);
+    setNotificationsError("");
+    setNotificationsLoading(true);
+    onLoadNotifications(notificationsUnreadOnly)
+      .then((items) => {
+        if (current) setNotifications(items);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setNotifications([]);
+          setNotificationsError(
+            cause instanceof Error
+              ? cause.message
+              : "Notifications could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setNotificationsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [notificationsRetry, notificationsUnreadOnly, onLoadNotifications, view]);
 
   useEffect(() => {
     setTaskDetailNotice("");
@@ -2200,6 +2265,47 @@ function Dashboard({
       );
     } finally {
       setTeamActionUserId("");
+    }
+  }
+
+  async function reloadNotifications() {
+    const [items, count] = await Promise.all([
+      onLoadNotifications(notificationsUnreadOnly),
+      onLoadUnreadNotificationCount(),
+    ]);
+    setNotifications(items);
+    setUnreadNotificationCount(count);
+  }
+
+  async function markNotificationAsRead(notification: NotificationRecord) {
+    setNotificationActionId(notification.id);
+    try {
+      await onMarkNotificationRead(notification.id);
+      await reloadNotifications();
+    } catch (cause) {
+      window.alert(
+        cause instanceof Error
+          ? cause.message
+          : "Notification could not be marked as read.",
+      );
+    } finally {
+      setNotificationActionId("");
+    }
+  }
+
+  async function markAllNotificationsAsRead() {
+    setNotificationActionId("all");
+    try {
+      await onMarkAllNotificationsRead();
+      await reloadNotifications();
+    } catch (cause) {
+      window.alert(
+        cause instanceof Error
+          ? cause.message
+          : "Notifications could not be marked as read.",
+      );
+    } finally {
+      setNotificationActionId("");
     }
   }
 
@@ -3029,6 +3135,19 @@ function Dashboard({
           </div>
           <div className="nav-group">
             <span className="nav-label">Manage</span>
+            <NavButton
+              active={view === "notifications"}
+              onClick={() => void onOpenNotifications()}
+            >
+              <span className="nav-icon">◎</span>Inbox
+              {unreadNotificationCount > 0 && (
+                <span className="nav-badge">
+                  {unreadNotificationCount > 99
+                    ? "99+"
+                    : unreadNotificationCount}
+                </span>
+              )}
+            </NavButton>
             <NavButton disabled>
               <span className="nav-icon">◷</span>Activity
             </NavButton>
@@ -3127,27 +3246,31 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "analytics"
-                    ? "INSIGHTS"
-                    : view === "teams"
-                      ? "TEAMS"
-                      : view === "members"
-                        ? "MEMBERSHIP"
-                        : view === "milestones"
-                          ? "MILESTONE TIMELINE"
-                          : view === "calendar"
-                            ? "TASK CALENDAR"
-                            : view === "board"
-                              ? "TASK BOARD"
-                              : view === "list"
-                                ? "TASK LIST"
-                                : view === "tasks"
-                                  ? "MY WORK"
-                                  : "OVERVIEW"}
+                  : view === "notifications"
+                    ? "INBOX"
+                    : view === "analytics"
+                      ? "INSIGHTS"
+                      : view === "teams"
+                        ? "TEAMS"
+                        : view === "members"
+                          ? "MEMBERSHIP"
+                          : view === "milestones"
+                            ? "MILESTONE TIMELINE"
+                            : view === "calendar"
+                              ? "TASK CALENDAR"
+                              : view === "board"
+                                ? "TASK BOARD"
+                                : view === "list"
+                                  ? "TASK LIST"
+                                  : view === "tasks"
+                                    ? "MY WORK"
+                                    : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "notifications" ? (
+                  "Notifications"
                 ) : view === "analytics" ? (
                   "Analytics"
                 ) : view === "teams" ? (
@@ -3173,23 +3296,25 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "analytics"
-                    ? "Delivery health, workload, cycle time, and completed work trends."
-                    : view === "teams"
-                      ? "Group people into delivery teams with leads and membership."
-                      : view === "members"
-                        ? "Manage organization access, roles, member status, and invitations."
-                        : view === "milestones"
-                          ? "Track delivery milestones, owners, dates and linked task progress."
-                          : view === "calendar"
-                            ? "See upcoming work and reschedule tasks on the calendar."
-                            : view === "board"
-                              ? "Plan and move project work through each stage."
-                              : view === "list"
-                                ? "Sort, filter, and update tasks across your project."
-                                : view === "tasks"
-                                  ? "Your assigned work, due dates and current priorities."
-                                  : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "notifications"
+                    ? "Assignments, mentions, and task comments that need your attention."
+                    : view === "analytics"
+                      ? "Delivery health, workload, cycle time, and completed work trends."
+                      : view === "teams"
+                        ? "Group people into delivery teams with leads and membership."
+                        : view === "members"
+                          ? "Manage organization access, roles, member status, and invitations."
+                          : view === "milestones"
+                            ? "Track delivery milestones, owners, dates and linked task progress."
+                            : view === "calendar"
+                              ? "See upcoming work and reschedule tasks on the calendar."
+                              : view === "board"
+                                ? "Plan and move project work through each stage."
+                                : view === "list"
+                                  ? "Sort, filter, and update tasks across your project."
+                                  : view === "tasks"
+                                    ? "Your assigned work, due dates and current priorities."
+                                    : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -3203,6 +3328,23 @@ function Dashboard({
                     <span aria-hidden="true">＋</span> New project
                   </button>
                 )}
+              </div>
+            ) : view === "notifications" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {unreadNotificationCount} unread
+                </span>
+                <button
+                  className="button button-secondary"
+                  disabled={
+                    unreadNotificationCount === 0 ||
+                    notificationActionId === "all"
+                  }
+                  onClick={() => void markAllNotificationsAsRead()}
+                  type="button"
+                >
+                  Mark all read
+                </button>
               </div>
             ) : view === "analytics" ? (
               <div className="welcome-actions">
@@ -3683,6 +3825,129 @@ function Dashboard({
                         : "No tasks yet"
                     }
                     detail="Create a task from one of your accessible projects to get started."
+                  />
+                )}
+              </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "notifications" ? (
+            <>
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Inbox</h2>
+                    <p>
+                      Assignments, mentions, and comments involving you in this
+                      organization.
+                    </p>
+                  </div>
+                  <label className="notifications-filter">
+                    <input
+                      checked={notificationsUnreadOnly}
+                      onChange={(event) =>
+                        setNotificationsUnreadOnly(event.target.checked)
+                      }
+                      type="checkbox"
+                    />
+                    Unread only
+                  </label>
+                </div>
+
+                {notificationsLoading ? (
+                  <div className="task-detail-message" role="status">
+                    Loading notifications…
+                  </div>
+                ) : notificationsError ? (
+                  <div className="task-detail-message" role="alert">
+                    <p>{notificationsError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() =>
+                        setNotificationsRetry((retry) => retry + 1)
+                      }
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : notifications.length ? (
+                  <ul className="notifications-list">
+                    {notifications.map((notification) => (
+                      <li
+                        className={`notification-item${notification.readAt ? "" : " is-unread"}`}
+                        key={notification.id}
+                      >
+                        {!notification.readAt && (
+                          <span
+                            aria-label="Unread"
+                            className="notification-dot"
+                          />
+                        )}
+                        <div className="notification-main">
+                          <strong>{notification.title}</strong>
+                          <p>{notification.body}</p>
+                          <small>
+                            {notification.actor
+                              ? `${notification.actor.name} · `
+                              : ""}
+                            {notification.project?.name ?? "Organization"} ·{" "}
+                            {relativeTime(notification.createdAt)}
+                            {notification.delivery
+                              ? ` · ${displayRole(notification.delivery.status)}`
+                              : ""}
+                          </small>
+                        </div>
+                        <div className="project-row-actions">
+                          {notification.task && notification.project && (
+                            <button
+                              className="button button-secondary project-action-button"
+                              onClick={() =>
+                                setTaskDetailTarget({
+                                  id: notification.task!.id,
+                                  project: notification.project!,
+                                })
+                              }
+                              type="button"
+                            >
+                              Open task
+                            </button>
+                          )}
+                          {!notification.readAt && (
+                            <button
+                              className="button button-secondary project-action-button"
+                              disabled={
+                                notificationActionId === notification.id
+                              }
+                              onClick={() =>
+                                void markNotificationAsRead(notification)
+                              }
+                              type="button"
+                            >
+                              {notificationActionId === notification.id
+                                ? "Updating…"
+                                : "Mark read"}
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <EmptyState
+                    title={
+                      notificationsUnreadOnly
+                        ? "No unread notifications"
+                        : "No notifications yet"
+                    }
+                    detail="Assignments, mentions, and comments involving you will appear here."
                   />
                 )}
               </section>
@@ -8910,6 +9175,35 @@ export default function Home() {
     setView("analytics");
   }
 
+  const handleLoadNotifications = useCallback(
+    async (unreadOnly: boolean) => {
+      const response = await api.notifications(
+        token,
+        organizationId,
+        unreadOnly,
+      );
+      return response.notifications;
+    },
+    [organizationId, token],
+  );
+
+  const handleLoadUnreadNotificationCount = useCallback(async () => {
+    const response = await api.unreadNotificationCount(token, organizationId);
+    return response.count;
+  }, [organizationId, token]);
+
+  async function handleMarkNotificationRead(notificationId: string) {
+    await api.markNotificationRead(token, organizationId, notificationId);
+  }
+
+  async function handleMarkAllNotificationsRead() {
+    await api.markAllNotificationsRead(token, organizationId);
+  }
+
+  async function handleOpenNotifications() {
+    setView("notifications");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -9082,6 +9376,7 @@ export default function Home() {
         onOpenMembers={handleOpenMembers}
         onOpenTeams={handleOpenTeams}
         onOpenAnalytics={handleOpenAnalytics}
+        onOpenNotifications={handleOpenNotifications}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -9123,6 +9418,10 @@ export default function Home() {
         onAddTeamMember={handleAddTeamMember}
         onRemoveTeamMember={handleRemoveTeamMember}
         onLoadAnalytics={handleLoadAnalytics}
+        onLoadNotifications={handleLoadNotifications}
+        onLoadUnreadNotificationCount={handleLoadUnreadNotificationCount}
+        onMarkNotificationRead={handleMarkNotificationRead}
+        onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

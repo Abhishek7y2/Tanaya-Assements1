@@ -30,6 +30,10 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `GET /api/v1/organizations/:organizationId/projects` — project portfolio with owner, timeline and task progress; team members only receive projects they belong to.
 - `GET /api/v1/organizations/:organizationId/dashboard` — access-scoped dashboard KPIs, project progress, task distribution and recent activity.
 - `GET /api/v1/organizations/:organizationId/analytics?rangeDays=30` — authorized analytics computed by the FastAPI service from a scoped parent-task snapshot (owner/project manager/auditor). Returns `502 ANALYTICS_UNAVAILABLE` when the analytics service cannot be reached. See [`../../docs/ANALYTICS_DEFINITIONS.md`](../../docs/ANALYTICS_DEFINITIONS.md).
+- `GET /api/v1/organizations/:organizationId/notifications` — list the signed-in user’s notifications, optionally `?unreadOnly=true`.
+- `GET /api/v1/organizations/:organizationId/notifications/unread-count` — unread notification count for the signed-in user.
+- `POST /api/v1/organizations/:organizationId/notifications/read-all` — mark all of the signed-in user’s notifications as read.
+- `PATCH /api/v1/organizations/:organizationId/notifications/:notificationId/read` — mark one of the signed-in user’s notifications read/unread.
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
 - `POST /api/v1/organizations/:organizationId/projects` — create a project with optional description/start/due dates (OWNER or PROJECT_MANAGER only).
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId` — edit project name, description, status, or dates with `expectedVersion` (organization owner/project manager or project manager only); stale edits return `409 VERSION_CONFLICT`.
@@ -95,8 +99,11 @@ From the repository root:
 
 ```bash
 npm run dev --workspace @worksphere/api
+npm run worker:notifications --workspace @worksphere/api
 npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```
+
+Notifications are persisted with idempotency keys before enqueueing. If Redis is unavailable, deliveries remain `PENDING` in PostgreSQL and are enqueued again when the notification worker starts.
 
 The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, one-level subtasks, threaded task comments with mentions and reactions, and attachments are implemented, with transactional activity events and optimistic concurrency. Broader subtask editing and email delivery for invitations remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.

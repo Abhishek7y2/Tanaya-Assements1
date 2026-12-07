@@ -89,6 +89,21 @@ enum ActivityAction {
   ATTACHMENT_ADDED
 }
 
+enum NotificationType {
+  TASK_ASSIGNED
+  TASK_MENTIONED
+  TASK_COMMENT_ADDED
+  TASK_DUE_SOON
+}
+
+enum NotificationDeliveryStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  DEAD
+}
+
 enum WorkflowEvent {
   TASK_CREATED
   TASK_STATUS_CHANGED
@@ -106,17 +121,18 @@ model User {
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
 
-  memberships      Membership[]
-  authSessions     AuthSession[]
-  sentInvitations  Invitation[]    @relation("InvitationSender")
-  acceptedInvites  Invitation[]    @relation("InvitationAcceptor")
-  createdProjects  Project[]       @relation("ProjectCreator")
-  createdTasks     Task[]          @relation("TaskCreator")
-  authoredComments Comment[]
-  uploadedFiles    Attachment[]
-  activityEvents   ActivityEvent[]
-  auditLogs        AuditLog[]
-  createdWorkflows WorkflowRule[]
+  memberships        Membership[]
+  authSessions       AuthSession[]
+  sentInvitations    Invitation[]    @relation("InvitationSender")
+  acceptedInvites    Invitation[]    @relation("InvitationAcceptor")
+  createdProjects    Project[]       @relation("ProjectCreator")
+  createdTasks       Task[]          @relation("TaskCreator")
+  authoredComments   Comment[]
+  actedNotifications Notification[]  @relation("NotificationActor")
+  uploadedFiles      Attachment[]
+  activityEvents     ActivityEvent[]
+  auditLogs          AuditLog[]
+  createdWorkflows   WorkflowRule[]
 
   @@index([createdAt])
 }
@@ -129,19 +145,21 @@ model Organization {
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
 
-  memberships      Membership[]
-  teams            Team[]
-  invitations      Invitation[]
-  projects         Project[]
-  milestones       Milestone[]
-  tasks            Task[]
-  comments         Comment[]
-  commentMentions  CommentMention[]
-  commentReactions CommentReaction[]
-  attachments      Attachment[]
-  activityEvents   ActivityEvent[]
-  auditLogs        AuditLog[]
-  workflowRules    WorkflowRule[]
+  memberships            Membership[]
+  teams                  Team[]
+  invitations            Invitation[]
+  projects               Project[]
+  milestones             Milestone[]
+  tasks                  Task[]
+  comments               Comment[]
+  commentMentions        CommentMention[]
+  commentReactions       CommentReaction[]
+  notifications          Notification[]
+  notificationDeliveries NotificationDelivery[]
+  attachments            Attachment[]
+  activityEvents         ActivityEvent[]
+  auditLogs              AuditLog[]
+  workflowRules          WorkflowRule[]
 
   @@index([status, createdAt])
 }
@@ -164,6 +182,7 @@ model Membership {
   ownedMilestones  Milestone[]         @relation("MilestoneOwner")
   commentMentions  CommentMention[]    @relation("CommentMentions")
   commentReactions CommentReaction[]   @relation("CommentReactions")
+  notifications    Notification[]
 
   @@unique([userId, organizationId])
   @@unique([id, organizationId])
@@ -259,6 +278,7 @@ model Project {
   memberships    ProjectMembership[]
   milestones     Milestone[]
   tasks          Task[]
+  notifications  Notification[]
   activityEvents ActivityEvent[]
 
   @@unique([id, organizationId])
@@ -336,6 +356,7 @@ model Task {
   createdBy      User            @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
   comments       Comment[]
   attachments    Attachment[]
+  notifications  Notification[]
   activityEvents ActivityEvent[]
 
   @@unique([id, organizationId])
@@ -457,6 +478,53 @@ model AuditLog {
   @@index([organizationId, createdAt])
   @@index([actorId, createdAt])
   @@index([targetType, targetId])
+}
+
+model Notification {
+  id             String           @id @default(cuid())
+  organizationId String
+  userId         String
+  actorId        String?
+  projectId      String?
+  taskId         String?
+  type           NotificationType
+  title          String
+  body           String
+  idempotencyKey String
+  readAt         DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization           @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  recipient    Membership             @relation(fields: [userId, organizationId], references: [userId, organizationId], onDelete: Cascade)
+  actor        User?                  @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+  project      Project?               @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  task         Task?                  @relation(fields: [taskId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  deliveries   NotificationDelivery[]
+
+  @@unique([organizationId, idempotencyKey])
+  @@unique([id, organizationId])
+  @@index([organizationId, userId, readAt, createdAt])
+}
+
+model NotificationDelivery {
+  id             String                     @id @default(cuid())
+  organizationId String
+  notificationId String
+  channel        String                     @default("IN_APP")
+  status         NotificationDeliveryStatus @default(PENDING)
+  attempts       Int                        @default(0)
+  lastError      String?
+  nextAttemptAt  DateTime                   @default(now())
+  sentAt         DateTime?
+  createdAt      DateTime                   @default(now())
+  updatedAt      DateTime                   @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  notification Notification @relation(fields: [notificationId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([notificationId, channel])
+  @@index([status, nextAttemptAt])
 }
 
 model WorkflowRule {

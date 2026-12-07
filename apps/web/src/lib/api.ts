@@ -110,6 +110,28 @@ export interface AnalyticsData {
   deliveryTrend: { date: string; completed: number }[];
 }
 
+export interface NotificationRecord {
+  id: string;
+  type: string;
+  title: string;
+  body: string;
+  readAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  projectId: string | null;
+  taskId: string | null;
+  actor: { id: string; name: string; email: string } | null;
+  project: { id: string; name: string } | null;
+  task: { id: string; title: string } | null;
+  delivery: {
+    id: string;
+    channel: string;
+    status: string;
+    attempts: number;
+    sentAt: string | null;
+  } | null;
+}
+
 export interface DashboardData {
   organization: { id: string; name: string };
   summary: {
@@ -595,6 +617,34 @@ export const api = {
     return request<{ deleted: boolean; id: string }>(
       `/organizations/${organizationId}/teams/${teamId}/members/${userId}`,
       { token, method: "DELETE" },
+    );
+  },
+  notifications(token: string, organizationId: string, unreadOnly = false) {
+    return request<{ notifications: NotificationRecord[] }>(
+      `/organizations/${organizationId}/notifications?limit=100${unreadOnly ? "&unreadOnly=true" : ""}`,
+      { token },
+    );
+  },
+  unreadNotificationCount(token: string, organizationId: string) {
+    return request<{ count: number }>(
+      `/organizations/${organizationId}/notifications/unread-count`,
+      { token },
+    );
+  },
+  markNotificationRead(
+    token: string,
+    organizationId: string,
+    notificationId: string,
+  ) {
+    return request<{ notification: NotificationRecord }>(
+      `/organizations/${organizationId}/notifications/${notificationId}/read`,
+      { token, method: "PATCH", body: { read: true } },
+    );
+  },
+  markAllNotificationsRead(token: string, organizationId: string) {
+    return request<{ updated: number }>(
+      `/organizations/${organizationId}/notifications/read-all`,
+      { token, method: "POST" },
     );
   },
   analytics(token: string, organizationId: string, rangeDays = 30) {
