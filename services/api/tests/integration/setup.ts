@@ -17,3 +17,5 @@ process.env.ATTACHMENT_STORAGE_DRIVER = "local";
 process.env.ATTACHMENT_STORAGE_ROOT = mkdtempSync(
   join(tmpdir(), "worksphere-test-attachments-"),
 );
+process.env.ANALYTICS_SERVICE_URL = "http://127.0.0.1:9";
+process.env.ANALYTICS_SERVICE_SECRET = "integration-analytics-secret";

@@ -28,6 +28,7 @@ import { taskRouter } from "../tasks/task-router.js";
 import { dashboardRouter } from "../organizations/dashboard-router.js";
 import { organizationMembersRouter } from "../organizations/members-router.js";
 import { organizationTeamsRouter } from "../organizations/teams-router.js";
+import { analyticsRouter } from "../organizations/analytics-router.js";
 
 export const authRouter = Router();
 const REFRESH_COOKIE = "worksphere_refresh";
@@ -758,6 +759,7 @@ authRouter.post("/invitations/accept", loginLimiter, async (req, res) => {
 export const organizationRouter = Router();
 organizationRouter.use(organizationMembersRouter);
 organizationRouter.use(organizationTeamsRouter);
+organizationRouter.use(analyticsRouter);
 organizationRouter.use(taskRouter);
 organizationRouter.use(dashboardRouter);
 organizationRouter.get(

@@ -29,6 +29,7 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `DELETE /api/v1/organizations/:organizationId/teams/:teamId/members/:userId` — remove a team member; removing the lead clears the lead.
 - `GET /api/v1/organizations/:organizationId/projects` — project portfolio with owner, timeline and task progress; team members only receive projects they belong to.
 - `GET /api/v1/organizations/:organizationId/dashboard` — access-scoped dashboard KPIs, project progress, task distribution and recent activity.
+- `GET /api/v1/organizations/:organizationId/analytics?rangeDays=30` — authorized analytics computed by the FastAPI service from a scoped parent-task snapshot (owner/project manager/auditor). Returns `502 ANALYTICS_UNAVAILABLE` when the analytics service cannot be reached. See [`../../docs/ANALYTICS_DEFINITIONS.md`](../../docs/ANALYTICS_DEFINITIONS.md).
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
 - `POST /api/v1/organizations/:organizationId/projects` — create a project with optional description/start/due dates (OWNER or PROJECT_MANAGER only).
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId` — edit project name, description, status, or dates with `expectedVersion` (organization owner/project manager or project manager only); stale edits return `409 VERSION_CONFLICT`.

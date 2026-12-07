@@ -1973,6 +1973,24 @@ describe("authentication and organization authorization", () => {
         .set("authorization", `Bearer ${accessToken}`);
       expect(teamsAfterDelete.body.data.teams).toEqual([]);
 
+      const memberAnalyticsDenied = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/analytics`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(memberAnalyticsDenied.status).toBe(403);
+
+      const invalidAnalyticsRange = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/analytics?rangeDays=0`)
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(invalidAnalyticsRange.status).toBe(400);
+
+      const unavailableAnalytics = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/analytics?rangeDays=30`)
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(unavailableAnalytics.status).toBe(502);
+      expect(unavailableAnalytics.body.error.code).toBe(
+        "ANALYTICS_UNAVAILABLE",
+      );
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);

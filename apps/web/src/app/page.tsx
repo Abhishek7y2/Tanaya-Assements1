@@ -12,6 +12,7 @@ import {
   api,
   ApiError,
   refreshSession,
+  type AnalyticsData,
   type AssignedTask,
   type ActivityItem,
   type AuthUser,
@@ -50,7 +51,8 @@ type WorkspaceView =
   | "calendar"
   | "milestones"
   | "members"
-  | "teams";
+  | "teams"
+  | "analytics";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -614,6 +616,7 @@ function Dashboard({
   onOpenMilestones,
   onOpenMembers,
   onOpenTeams,
+  onOpenAnalytics,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -656,6 +659,7 @@ function Dashboard({
   onDeleteTeam,
   onAddTeamMember,
   onRemoveTeamMember,
+  onLoadAnalytics,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -684,6 +688,7 @@ function Dashboard({
   onOpenMilestones: () => Promise<void>;
   onOpenMembers: () => Promise<void>;
   onOpenTeams: () => Promise<void>;
+  onOpenAnalytics: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -806,6 +811,7 @@ function Dashboard({
   onDeleteTeam: (team: TeamRecord) => Promise<void>;
   onAddTeamMember: (teamId: string, userId: string) => Promise<void>;
   onRemoveTeamMember: (teamId: string, userId: string) => Promise<void>;
+  onLoadAnalytics: (rangeDays: number) => Promise<AnalyticsData>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -974,6 +980,13 @@ function Dashboard({
   const [deletingTeamId, setDeletingTeamId] = useState("");
   const [teamActionUserId, setTeamActionUserId] = useState("");
   const [addTeamMemberUserId, setAddTeamMemberUserId] = useState("");
+  const [analyticsData, setAnalyticsData] = useState<AnalyticsData | null>(
+    null,
+  );
+  const [analyticsRangeDays, setAnalyticsRangeDays] = useState(30);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState("");
+  const [analyticsRetry, setAnalyticsRetry] = useState(0);
   const [projectStatusFilter, setProjectStatusFilter] = useState("ALL");
   const [taskListFilter, setTaskListFilter] = useState("ALL");
   const [boardPriorityFilter, setBoardPriorityFilter] = useState("ALL");
@@ -1437,6 +1450,38 @@ function Dashboard({
       current = false;
     };
   }, [onLoadTeams, teamsRetry, view]);
+
+  useEffect(() => {
+    if (view !== "analytics") {
+      setAnalyticsData(null);
+      setAnalyticsError("");
+      return;
+    }
+    let current = true;
+    setAnalyticsData(null);
+    setAnalyticsError("");
+    setAnalyticsLoading(true);
+    onLoadAnalytics(analyticsRangeDays)
+      .then((data) => {
+        if (current) setAnalyticsData(data);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setAnalyticsData(null);
+          setAnalyticsError(
+            cause instanceof Error
+              ? cause.message
+              : "Analytics could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setAnalyticsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [analyticsRangeDays, analyticsRetry, onLoadAnalytics, view]);
 
   useEffect(() => {
     setTaskDetailNotice("");
@@ -2990,7 +3035,10 @@ function Dashboard({
             <NavButton disabled>
               <span className="nav-icon">ϟ</span>Automations
             </NavButton>
-            <NavButton disabled>
+            <NavButton
+              active={view === "analytics"}
+              onClick={() => void onOpenAnalytics()}
+            >
               <span className="nav-icon">▥</span>Analytics
             </NavButton>
           </div>
@@ -3079,25 +3127,29 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "teams"
-                    ? "TEAMS"
-                    : view === "members"
-                      ? "MEMBERSHIP"
-                      : view === "milestones"
-                        ? "MILESTONE TIMELINE"
-                        : view === "calendar"
-                          ? "TASK CALENDAR"
-                          : view === "board"
-                            ? "TASK BOARD"
-                            : view === "list"
-                              ? "TASK LIST"
-                              : view === "tasks"
-                                ? "MY WORK"
-                                : "OVERVIEW"}
+                  : view === "analytics"
+                    ? "INSIGHTS"
+                    : view === "teams"
+                      ? "TEAMS"
+                      : view === "members"
+                        ? "MEMBERSHIP"
+                        : view === "milestones"
+                          ? "MILESTONE TIMELINE"
+                          : view === "calendar"
+                            ? "TASK CALENDAR"
+                            : view === "board"
+                              ? "TASK BOARD"
+                              : view === "list"
+                                ? "TASK LIST"
+                                : view === "tasks"
+                                  ? "MY WORK"
+                                  : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "analytics" ? (
+                  "Analytics"
                 ) : view === "teams" ? (
                   "Teams"
                 ) : view === "members" ? (
@@ -3121,21 +3173,23 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "teams"
-                    ? "Group people into delivery teams with leads and membership."
-                    : view === "members"
-                      ? "Manage organization access, roles, member status, and invitations."
-                      : view === "milestones"
-                        ? "Track delivery milestones, owners, dates and linked task progress."
-                        : view === "calendar"
-                          ? "See upcoming work and reschedule tasks on the calendar."
-                          : view === "board"
-                            ? "Plan and move project work through each stage."
-                            : view === "list"
-                              ? "Sort, filter, and update tasks across your project."
-                              : view === "tasks"
-                                ? "Your assigned work, due dates and current priorities."
-                                : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "analytics"
+                    ? "Delivery health, workload, cycle time, and completed work trends."
+                    : view === "teams"
+                      ? "Group people into delivery teams with leads and membership."
+                      : view === "members"
+                        ? "Manage organization access, roles, member status, and invitations."
+                        : view === "milestones"
+                          ? "Track delivery milestones, owners, dates and linked task progress."
+                          : view === "calendar"
+                            ? "See upcoming work and reschedule tasks on the calendar."
+                            : view === "board"
+                              ? "Plan and move project work through each stage."
+                              : view === "list"
+                                ? "Sort, filter, and update tasks across your project."
+                                : view === "tasks"
+                                  ? "Your assigned work, due dates and current priorities."
+                                  : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -3149,6 +3203,23 @@ function Dashboard({
                     <span aria-hidden="true">＋</span> New project
                   </button>
                 )}
+              </div>
+            ) : view === "analytics" ? (
+              <div className="welcome-actions">
+                <label className="analytics-range-label">
+                  Range
+                  <select
+                    aria-label="Analytics range in days"
+                    onChange={(event) =>
+                      setAnalyticsRangeDays(Number(event.target.value))
+                    }
+                    value={analyticsRangeDays}
+                  >
+                    <option value={7}>Last 7 days</option>
+                    <option value={30}>Last 30 days</option>
+                    <option value={90}>Last 90 days</option>
+                  </select>
+                </label>
               </div>
             ) : view === "teams" ? (
               <div className="welcome-actions">
@@ -3615,6 +3686,235 @@ function Dashboard({
                   />
                 )}
               </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "analytics" ? (
+            <>
+              {analyticsLoading ? (
+                <section className="panel">
+                  <div className="task-detail-message" role="status">
+                    Computing analytics…
+                  </div>
+                </section>
+              ) : analyticsError ? (
+                <section className="panel">
+                  <div className="task-detail-message" role="alert">
+                    <p>{analyticsError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setAnalyticsRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                </section>
+              ) : analyticsData ? (
+                <>
+                  <section
+                    className="stats-grid portfolio-stats"
+                    aria-label="Analytics summary"
+                  >
+                    <PortfolioStat
+                      label="Open tasks"
+                      count={analyticsData.summary.openTasks}
+                      tone="violet"
+                    />
+                    <PortfolioStat
+                      label={`Overdue (${analyticsData.summary.overdueRate}%)`}
+                      count={analyticsData.summary.overdueTasks}
+                      tone="amber"
+                    />
+                    <PortfolioStat
+                      label={`Completion (${analyticsData.summary.completionRate}%)`}
+                      count={analyticsData.summary.completedInRange}
+                      tone="green"
+                    />
+                    <PortfolioStat
+                      label="Avg cycle days"
+                      count={analyticsData.summary.averageCycleDays ?? 0}
+                      tone="blue"
+                    />
+                  </section>
+
+                  <section className="panel portfolio-panel">
+                    <div className="panel-heading portfolio-heading">
+                      <div>
+                        <h2>Project health</h2>
+                        <p>
+                          Completion progress weighted with overdue open work
+                          for the selected range.
+                        </p>
+                      </div>
+                      <span className="panel-kicker">
+                        {analyticsData.summary.totalTasks} parent tasks
+                      </span>
+                    </div>
+                    {analyticsData.projects.length ? (
+                      <div className="table-scroll">
+                        <table className="data-table analytics-table">
+                          <thead>
+                            <tr>
+                              <th>Project</th>
+                              <th>Progress</th>
+                              <th>Health</th>
+                              <th>Overdue</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {analyticsData.projects.map((project) => (
+                              <tr key={project.projectId}>
+                                <td>
+                                  <strong>{project.projectName}</strong>
+                                  <small>
+                                    {project.completedTasks} of{" "}
+                                    {project.totalTasks} tasks complete
+                                  </small>
+                                </td>
+                                <td>
+                                  <div className="table-progress">
+                                    <span>{project.progress}%</span>
+                                    <i>
+                                      <b
+                                        style={{
+                                          width: `${project.progress}%`,
+                                        }}
+                                      />
+                                    </i>
+                                  </div>
+                                </td>
+                                <td>
+                                  <span
+                                    className={`status-badge ${project.healthStatus === "Healthy" ? "green" : project.healthStatus === "At risk" ? "amber" : project.healthStatus === "Critical" ? "slate" : "slate"}`}
+                                  >
+                                    {project.healthStatus}
+                                    {project.healthScore !== null &&
+                                      ` · ${project.healthScore}`}
+                                  </span>
+                                </td>
+                                <td>{project.overdueTasks}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : (
+                      <EmptyState
+                        title="No task data yet"
+                        detail="Analytics will appear after tasks are created in this organization."
+                      />
+                    )}
+                  </section>
+
+                  <section className="analytics-grid">
+                    <div className="panel">
+                      <div className="panel-heading">
+                        <div>
+                          <h2>Workload</h2>
+                          <p>Open parent tasks weighted by priority.</p>
+                        </div>
+                      </div>
+                      {analyticsData.workload.length ? (
+                        <ul className="analytics-workload">
+                          {analyticsData.workload.map((entry) => {
+                            const maxLoad = Math.max(
+                              ...analyticsData.workload.map(
+                                (item) => item.weightedLoad,
+                              ),
+                              1,
+                            );
+                            return (
+                              <li key={entry.assigneeId ?? "unassigned"}>
+                                <div className="analytics-workload-row">
+                                  <strong>{entry.assigneeName}</strong>
+                                  <span>
+                                    {entry.openTasks} open · load{" "}
+                                    {entry.weightedLoad} · {entry.overdueTasks}{" "}
+                                    overdue
+                                  </span>
+                                </div>
+                                <div className="milestone-progress">
+                                  <span
+                                    style={{
+                                      width: `${Math.round((entry.weightedLoad / maxLoad) * 100)}%`,
+                                    }}
+                                  />
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      ) : (
+                        <EmptyState
+                          title="No open workload"
+                          detail="Open parent tasks will appear here."
+                        />
+                      )}
+                    </div>
+
+                    <div className="panel">
+                      <div className="panel-heading">
+                        <div>
+                          <h2>Delivery trend</h2>
+                          <p>
+                            Completed parent tasks per day in the selected
+                            range.
+                          </p>
+                        </div>
+                        <span className="panel-kicker">
+                          {analyticsData.summary.completedInRange} completed
+                        </span>
+                      </div>
+                      {analyticsData.deliveryTrend.length ? (
+                        <>
+                          <div className="analytics-trend" aria-hidden="true">
+                            {analyticsData.deliveryTrend.map((day) => {
+                              const maxCompleted = Math.max(
+                                ...analyticsData.deliveryTrend.map(
+                                  (item) => item.completed,
+                                ),
+                                1,
+                              );
+                              return (
+                                <span
+                                  key={day.date}
+                                  style={{
+                                    height: `${Math.max(8, Math.round((day.completed / maxCompleted) * 100))}%`,
+                                  }}
+                                  title={`${day.date}: ${day.completed} completed`}
+                                />
+                              );
+                            })}
+                          </div>
+                          <div className="analytics-trend-labels">
+                            <span>{analyticsData.deliveryTrend[0]?.date}</span>
+                            <span>
+                              {analyticsData.deliveryTrend.at(-1)?.date}
+                            </span>
+                          </div>
+                          <p className="form-note">
+                            Median cycle time:{" "}
+                            {analyticsData.summary.medianCycleDays ?? "—"} days
+                          </p>
+                        </>
+                      ) : (
+                        <EmptyState
+                          title="No delivery data"
+                          detail="Completions in the selected range will appear here."
+                        />
+                      )}
+                    </div>
+                  </section>
+                </>
+              ) : null}
 
               <footer className="page-footer">
                 <span>
@@ -8599,6 +8899,17 @@ export default function Home() {
     setView("teams");
   }
 
+  const handleLoadAnalytics = useCallback(
+    async (rangeDays: number) => {
+      return api.analytics(token, organizationId, rangeDays);
+    },
+    [organizationId, token],
+  );
+
+  async function handleOpenAnalytics() {
+    setView("analytics");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -8770,6 +9081,7 @@ export default function Home() {
         onOpenMilestones={handleOpenMilestones}
         onOpenMembers={handleOpenMembers}
         onOpenTeams={handleOpenTeams}
+        onOpenAnalytics={handleOpenAnalytics}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -8810,6 +9122,7 @@ export default function Home() {
         onDeleteTeam={handleDeleteTeam}
         onAddTeamMember={handleAddTeamMember}
         onRemoveTeamMember={handleRemoveTeamMember}
+        onLoadAnalytics={handleLoadAnalytics}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

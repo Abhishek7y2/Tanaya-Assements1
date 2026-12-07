@@ -75,6 +75,41 @@ export interface TeamInput {
   memberUserIds?: string[];
 }
 
+export interface AnalyticsData {
+  generatedAt: string;
+  rangeDays: number;
+  summary: {
+    totalTasks: number;
+    openTasks: number;
+    completedTasks: number;
+    overdueTasks: number;
+    overdueRate: number;
+    completionRate: number;
+    averageCycleDays: number | null;
+    medianCycleDays: number | null;
+    completedInRange: number;
+  };
+  workload: {
+    assigneeId: string | null;
+    assigneeName: string;
+    openTasks: number;
+    weightedLoad: number;
+    overdueTasks: number;
+  }[];
+  projects: {
+    projectId: string;
+    projectName: string;
+    totalTasks: number;
+    completedTasks: number;
+    openTasks: number;
+    overdueTasks: number;
+    progress: number;
+    healthScore: number | null;
+    healthStatus: string;
+  }[];
+  deliveryTrend: { date: string; completed: number }[];
+}
+
 export interface DashboardData {
   organization: { id: string; name: string };
   summary: {
@@ -560,6 +595,12 @@ export const api = {
     return request<{ deleted: boolean; id: string }>(
       `/organizations/${organizationId}/teams/${teamId}/members/${userId}`,
       { token, method: "DELETE" },
+    );
+  },
+  analytics(token: string, organizationId: string, rangeDays = 30) {
+    return request<AnalyticsData>(
+      `/organizations/${organizationId}/analytics?rangeDays=${rangeDays}`,
+      { token },
     );
   },
   dashboard(token: string, organizationId: string) {
