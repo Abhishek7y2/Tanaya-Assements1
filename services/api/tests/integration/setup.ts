@@ -1,4 +1,7 @@
 import "dotenv/config";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 if (!process.env.TEST_DATABASE_URL) {
   throw new Error(
@@ -10,3 +13,7 @@ if (!process.env.TEST_DATABASE_URL) {
 process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
 process.env.AUTH_ACCESS_TOKEN_SECRET ??=
   "integration-test-only-secret-at-least-32-bytes";
+process.env.ATTACHMENT_STORAGE_DRIVER = "local";
+process.env.ATTACHMENT_STORAGE_ROOT = mkdtempSync(
+  join(tmpdir(), "worksphere-test-attachments-"),
+);

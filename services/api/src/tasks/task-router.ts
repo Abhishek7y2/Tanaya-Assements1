@@ -6,8 +6,16 @@ import {
   TaskPriority,
   TaskStatus,
 } from "@prisma/client";
-import { Router, type Request, type Response } from "express";
+import { randomUUID } from "node:crypto";
+import {
+  Router,
+  type NextFunction,
+  type Request,
+  type Response,
+} from "express";
+import multer from "multer";
 import { prisma } from "../db/prisma.js";
+import { getAttachmentStorage } from "../storage/attachment-storage.js";
 import {
   requireAuth,
   requireOrganization,
@@ -78,7 +86,7 @@ function sendProjectAccessError(
   });
 }
 
-async function canModerateComments(
+async function canModerateTaskContent(
   auth: AuthContext,
   organizationId: string,
   projectId: string,
@@ -245,6 +253,95 @@ function sendTaskNotFound(res: Response) {
     error: {
       code: "TASK_NOT_FOUND",
       message: "The requested task was not found in this project.",
+      requestId: res.locals.requestId,
+    },
+  });
+}
+
+const maxAttachmentSizeBytes = 10 * 1024 * 1024;
+const allowedAttachmentContentTypes = new Set([
+  "application/pdf",
+  "application/zip",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "text/csv",
+  "text/plain",
+]);
+const previewableAttachmentContentTypes = new Set([
+  "application/pdf",
+  "image/gif",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "text/plain",
+]);
+
+const attachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: maxAttachmentSizeBytes, files: 1 },
+});
+
+function uploadAttachmentFile(req: Request, res: Response, next: NextFunction) {
+  attachmentUpload.single("file")(req, res, (error: unknown) => {
+    if (error) {
+      const tooLarge =
+        error instanceof multer.MulterError && error.code === "LIMIT_FILE_SIZE";
+      res.status(tooLarge ? 413 : 400).json({
+        error: {
+          code: tooLarge ? "FILE_TOO_LARGE" : "INVALID_FILE",
+          message: tooLarge
+            ? "The attachment exceeds the 10 MB size limit."
+            : "Provide one valid attachment file.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    next();
+  });
+}
+
+function sanitizeAttachmentFileName(originalName: string): string {
+  const baseName = originalName.split(/[\\/]/).pop() ?? "";
+  const sanitized = baseName
+    .replace(/[^a-zA-Z0-9._\- ]+/g, "_")
+    .replace(/^\.+/, "")
+    .trim()
+    .slice(0, 180);
+  return sanitized && sanitized !== "." ? sanitized : "attachment";
+}
+
+function shapeAttachment(
+  attachment: {
+    id: string;
+    fileName: string;
+    contentType: string;
+    sizeBytes: bigint;
+    createdAt: Date;
+    uploadedById: string;
+    uploadedBy: { id: string; name: string; email: string };
+  },
+  canDelete: boolean,
+) {
+  return {
+    id: attachment.id,
+    fileName: attachment.fileName,
+    contentType: attachment.contentType,
+    sizeBytes: Number(attachment.sizeBytes),
+    createdAt: attachment.createdAt,
+    uploadedById: attachment.uploadedById,
+    uploadedBy: attachment.uploadedBy,
+    canDelete,
+  };
+}
+
+function sendAttachmentNotFound(res: Response) {
+  res.status(404).json({
+    error: {
+      code: "ATTACHMENT_NOT_FOUND",
+      message: "The requested attachment was not found on this task.",
       requestId: res.locals.requestId,
     },
   });
@@ -1477,7 +1574,7 @@ taskRouter.get(
     const canUpdate =
       (await projectAccess(auth, organizationId, projectId, true)) ===
       "allowed";
-    const canModerate = await canModerateComments(
+    const canModerate = await canModerateTaskContent(
       auth,
       organizationId,
       projectId,
@@ -1815,7 +1912,7 @@ taskRouter.delete(
     const access = await projectAccess(auth, organizationId, projectId, true);
     if (access !== "allowed") return sendProjectAccessError(access, res);
 
-    const canModerate = await canModerateComments(
+    const canModerate = await canModerateTaskContent(
       auth,
       organizationId,
       projectId,
@@ -2027,6 +2124,304 @@ taskRouter.delete(
     res.status(200).json({
       data: { commentId, reactions: result.reactions },
     });
+  },
+);
+
+taskRouter.get(
+  "/:organizationId/projects/:projectId/tasks/:taskId/attachments",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, organizationId, projectId },
+      select: { id: true },
+    });
+    if (!task) return sendTaskNotFound(res);
+
+    const canUpdate =
+      (await projectAccess(auth, organizationId, projectId, true)) ===
+      "allowed";
+    const canModerate = await canModerateTaskContent(
+      auth,
+      organizationId,
+      projectId,
+    );
+    const attachments = await prisma.attachment.findMany({
+      where: { organizationId, taskId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        fileName: true,
+        contentType: true,
+        sizeBytes: true,
+        createdAt: true,
+        uploadedById: true,
+        uploadedBy: {
+          select: { id: true, name: true, email: true },
+        },
+      },
+    });
+    res.status(200).json({
+      data: {
+        attachments: attachments.map((attachment) =>
+          shapeAttachment(
+            attachment,
+            canUpdate &&
+              (attachment.uploadedById === auth.userId || canModerate),
+          ),
+        ),
+      },
+    });
+  },
+);
+
+taskRouter.post(
+  "/:organizationId/projects/:projectId/tasks/:taskId/attachments",
+  requireAuth,
+  requireOrganization,
+  uploadAttachmentFile,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_FILE",
+          message: "Provide one attachment file.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (!allowedAttachmentContentTypes.has(file.mimetype)) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_FILE_TYPE",
+          message:
+            "Supported attachments are PDF, ZIP, PNG, JPEG, GIF, WebP, CSV, and plain text files.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, organizationId, projectId },
+      select: { id: true },
+    });
+    if (!task) return sendTaskNotFound(res);
+
+    const fileName = sanitizeAttachmentFileName(file.originalname);
+    const objectKey = `${organizationId}/${projectId}/${taskId}/${randomUUID()}-${fileName}`;
+    const storage = getAttachmentStorage();
+    try {
+      await storage.put(objectKey, file.buffer, file.mimetype);
+    } catch {
+      res.status(502).json({
+        error: {
+          code: "STORAGE_UNAVAILABLE",
+          message: "Attachment storage is currently unavailable.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    try {
+      const attachment = await prisma.$transaction(async (tx) => {
+        const created = await tx.attachment.create({
+          data: {
+            organizationId,
+            taskId,
+            uploadedById: auth.userId,
+            fileName,
+            contentType: file.mimetype,
+            sizeBytes: BigInt(file.size),
+            objectKey,
+          },
+          select: {
+            id: true,
+            fileName: true,
+            contentType: true,
+            sizeBytes: true,
+            createdAt: true,
+            uploadedById: true,
+            uploadedBy: {
+              select: { id: true, name: true, email: true },
+            },
+          },
+        });
+        await tx.activityEvent.create({
+          data: {
+            organizationId,
+            actorId: auth.userId,
+            projectId,
+            taskId,
+            action: ActivityAction.ATTACHMENT_ADDED,
+            details: {
+              attachmentId: created.id,
+              fileName: created.fileName,
+              sizeBytes: file.size,
+            },
+          },
+        });
+        return created;
+      });
+      res.status(201).json({
+        data: { attachment: shapeAttachment(attachment, true) },
+      });
+    } catch (cause) {
+      await storage.delete(objectKey).catch(() => undefined);
+      throw cause;
+    }
+  },
+);
+
+taskRouter.get(
+  "/:organizationId/projects/:projectId/tasks/:taskId/attachments/:attachmentId/download",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const attachmentId = param(req, "attachmentId");
+    const auth = res.locals.auth as AuthContext;
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, organizationId, projectId },
+      select: { id: true },
+    });
+    if (!task) return sendTaskNotFound(res);
+
+    const attachment = await prisma.attachment.findFirst({
+      where: { id: attachmentId, organizationId, taskId },
+      select: {
+        fileName: true,
+        contentType: true,
+        sizeBytes: true,
+        objectKey: true,
+      },
+    });
+    if (!attachment) return sendAttachmentNotFound(res);
+
+    let stream;
+    try {
+      stream = await getAttachmentStorage().get(attachment.objectKey);
+    } catch {
+      res.status(404).json({
+        error: {
+          code: "ATTACHMENT_DATA_NOT_FOUND",
+          message: "The attachment file data was not found.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const inline =
+      req.query.inline === "1" &&
+      previewableAttachmentContentTypes.has(attachment.contentType);
+    const safeFileName = attachment.fileName.replace(/"/g, "");
+    res
+      .status(200)
+      .setHeader("Content-Type", attachment.contentType)
+      .setHeader("Content-Length", Number(attachment.sizeBytes))
+      .setHeader(
+        "Content-Disposition",
+        `${inline ? "inline" : "attachment"}; filename="${safeFileName}"`,
+      )
+      .setHeader("X-Content-Type-Options", "nosniff");
+    stream.on("error", () => res.destroy());
+    stream.pipe(res);
+  },
+);
+
+taskRouter.delete(
+  "/:organizationId/projects/:projectId/tasks/:taskId/attachments/:attachmentId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const attachmentId = param(req, "attachmentId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, organizationId, projectId },
+      select: { id: true },
+    });
+    if (!task) return sendTaskNotFound(res);
+
+    const attachment = await prisma.attachment.findFirst({
+      where: { id: attachmentId, organizationId, taskId },
+      select: { id: true, uploadedById: true, objectKey: true },
+    });
+    if (!attachment) return sendAttachmentNotFound(res);
+
+    const canModerate = await canModerateTaskContent(
+      auth,
+      organizationId,
+      projectId,
+    );
+    if (attachment.uploadedById !== auth.userId && !canModerate) {
+      res.status(403).json({
+        error: {
+          code: "FORBIDDEN",
+          message: "You cannot delete this attachment.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    try {
+      await getAttachmentStorage().delete(attachment.objectKey);
+    } catch {
+      res.status(502).json({
+        error: {
+          code: "STORAGE_UNAVAILABLE",
+          message: "Attachment storage is currently unavailable.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.attachment.delete({
+        where: { id: attachmentId, organizationId, taskId },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          action: ActivityAction.TASK_UPDATED,
+          details: { attachmentDeleted: attachmentId },
+        },
+      });
+    });
+    res.status(200).json({ data: { deleted: true, id: attachmentId } });
   },
 );
 

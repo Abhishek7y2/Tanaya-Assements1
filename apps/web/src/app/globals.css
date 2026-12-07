@@ -2128,6 +2128,68 @@ h1 span {
   padding-top: 12px;
   border-top: 1px solid #eff0f5;
 }
+.task-attachment-form {
+  margin-bottom: 16px;
+}
+.task-attachment-form .modal-actions {
+  margin-top: 2px;
+}
+.task-attachments {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.task-attachment {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 11px;
+  padding: 11px;
+  border: 1px solid #eff0f5;
+  border-radius: 8px;
+}
+.task-attachment-icon {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 8px;
+  background: #f3f1ff;
+  color: #675fd6;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+.task-attachment-main {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.task-attachment-main strong {
+  color: #41485a;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+.task-attachment-main small {
+  color: #9196a5;
+  font-size: 8px;
+}
+.task-attachment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 4px;
+}
+.task-attachment-actions .button {
+  min-height: 28px;
+  padding: 5px 9px;
+  font-size: 9px;
+}
+.task-attachment-actions .button.is-danger {
+  border-color: #efc9c9;
+  color: #b54848;
+}
 .task-detail-subtasks li > div {
   display: grid;
   gap: 4px;

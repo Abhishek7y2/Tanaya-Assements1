@@ -1016,6 +1016,173 @@ describe("authentication and organization authorization", () => {
         data: { accessRole: ProjectAccessRole.CONTRIBUTOR },
       });
 
+      const emptyTaskAttachments = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(emptyTaskAttachments.status).toBe(200);
+      expect(emptyTaskAttachments.body.data.attachments).toEqual([]);
+
+      const missingAttachmentFile = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({});
+      expect(missingAttachmentFile.status).toBe(400);
+
+      const invalidAttachmentType = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .attach("file", Buffer.from("not an allowed executable"), {
+          filename: "bad.exe",
+          contentType: "application/octet-stream",
+        });
+      expect(invalidAttachmentType.status).toBe(400);
+      expect(invalidAttachmentType.body.error.code).toBe("INVALID_FILE_TYPE");
+
+      const memberAttachmentUploaded = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .attach("file", Buffer.from("hello attachments"), {
+          filename: "notes.txt",
+          contentType: "text/plain",
+        });
+      expect(memberAttachmentUploaded.status).toBe(201);
+      const memberAttachmentId = memberAttachmentUploaded.body.data.attachment
+        .id as string;
+      expect(memberAttachmentUploaded.body.data.attachment).toMatchObject({
+        fileName: "notes.txt",
+        contentType: "text/plain",
+        sizeBytes: 17,
+        uploadedById: member.id,
+        canDelete: true,
+      });
+
+      const ownerAttachmentUploaded = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .attach("file", Buffer.from("%PDF-1.4 test"), {
+          filename: "policy.pdf",
+          contentType: "application/pdf",
+        });
+      expect(ownerAttachmentUploaded.status).toBe(201);
+      const ownerAttachmentId = ownerAttachmentUploaded.body.data.attachment
+        .id as string;
+
+      const taskAttachments = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(taskAttachments.status).toBe(200);
+      expect(taskAttachments.body.data.attachments).toHaveLength(2);
+      expect(taskAttachments.body.data.attachments[0]).toMatchObject({
+        id: memberAttachmentId,
+        canDelete: true,
+      });
+      expect(taskAttachments.body.data.attachments[1]).toMatchObject({
+        id: ownerAttachmentId,
+        canDelete: false,
+      });
+
+      const downloadedAttachment = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${memberAttachmentId}/download`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .buffer(true);
+      expect(downloadedAttachment.status).toBe(200);
+      expect(downloadedAttachment.headers["content-disposition"]).toContain(
+        'attachment; filename="notes.txt"',
+      );
+      expect(downloadedAttachment.text).toContain("hello attachments");
+
+      const previewedAttachment = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${memberAttachmentId}/download?inline=1`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .buffer(true);
+      expect(previewedAttachment.status).toBe(200);
+      expect(previewedAttachment.headers["content-disposition"]).toContain(
+        'inline; filename="notes.txt"',
+      );
+
+      const crossTenantAttachmentDownload = await request(app)
+        .get(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/tasks/${taskId}/attachments/${memberAttachmentId}/download`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(crossTenantAttachmentDownload.status).toBe(404);
+
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.VIEWER },
+      });
+      const viewerAttachmentUpload = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .attach("file", Buffer.from("viewer upload"), {
+          filename: "viewer.txt",
+          contentType: "text/plain",
+        });
+      expect(viewerAttachmentUpload.status).toBe(403);
+      const viewerAttachmentDownload = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${memberAttachmentId}/download`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .buffer(true);
+      expect(viewerAttachmentDownload.status).toBe(200);
+      const viewerAttachmentDelete = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${memberAttachmentId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(viewerAttachmentDelete.status).toBe(403);
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.CONTRIBUTOR },
+      });
+
+      const deleteOtherAttachment = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${ownerAttachmentId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(deleteOtherAttachment.status).toBe(403);
+
+      const ownerDeletesMemberAttachment = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${memberAttachmentId}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(ownerDeletesMemberAttachment.status).toBe(200);
+
+      const deletedAttachmentDownload = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${memberAttachmentId}/download`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(deletedAttachmentDownload.status).toBe(404);
+
+      const ownerDeletesOwnAttachment = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/attachments/${ownerAttachmentId}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(ownerDeletesOwnAttachment.status).toBe(200);
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);

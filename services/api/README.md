@@ -26,12 +26,20 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `DELETE /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId` — delete a comment (and its replies) as its author or a comment moderator (organization owner/project manager or project manager).
 - `PUT /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId/reactions` — add one supported reaction (`👍`, `❤️`, `🎉`, `👀`) idempotently for users with project write access.
 - `DELETE /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId/reactions` — remove the caller’s reaction; returns the updated reaction summary.
+- `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments` — list attachment metadata for project-authorized readers, including per-file delete permission.
+- `POST /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments` — upload one file (`multipart/form-data`, field `file`) for users with project write access; PDF/ZIP/images/CSV/plain text up to 10 MB. Records an `ATTACHMENT_ADDED` activity event.
+- `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments/:attachmentId/download` — download an attachment for project-authorized readers; add `?inline=1` to preview supported PDF/image/text files inline.
+- `DELETE /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments/:attachmentId` — delete an attachment as its uploader or a moderator; removes stored bytes and metadata.
 - `GET /api/v1/organizations/:organizationId/projects/:projectId/members` — list active project members available for task assignment.
 - `POST /api/v1/organizations/:organizationId/projects/:projectId/tasks` — create a task for a project contributor or manager, including description, project-member assignee, status, priority, and optional start/due dates.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/status` — update task status with `expectedVersion`; stale updates return `409 VERSION_CONFLICT`.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/due-date` — update or clear a task due date (`YYYY-MM-DD` or `null`) with `expectedVersion`; records activity and rejects stale updates.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/bulk-status` — atomically update 1–100 project tasks, each with an `expectedVersion`; stale updates roll back the entire batch and return `409 VERSION_CONFLICT`.
 - Unknown paths return a safe `NOT_FOUND` response with a request ID.
+
+## Attachment storage
+
+Attachments default to the local filesystem provider (`ATTACHMENT_STORAGE_DRIVER=local`, rooted at `ATTACHMENT_STORAGE_ROOT` or `services/api/storage/attachments`). For the S3-compatible sandbox, start the `minio` Compose service and set `ATTACHMENT_STORAGE_DRIVER=s3` with `ATTACHMENT_S3_ENDPOINT`, `ATTACHMENT_S3_REGION`, `ATTACHMENT_S3_BUCKET`, and credentials. The API creates the bucket when needed and streams downloads through its own authorization checks; object keys are never exposed to clients.
 
 ## Database
 
@@ -65,4 +73,4 @@ npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```
 
-The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, one-level subtasks, and threaded task comments with mentions and reactions are implemented, with transactional activity events and optimistic concurrency. Attachments, broader subtask editing, milestones, membership-management, and invitation APIs remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.
+The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, one-level subtasks, threaded task comments with mentions and reactions, and attachments are implemented, with transactional activity events and optimistic concurrency. Broader subtask editing, milestones, membership-management, and invitation APIs remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.

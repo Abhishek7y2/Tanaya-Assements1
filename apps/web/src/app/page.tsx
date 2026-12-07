@@ -24,6 +24,7 @@ import {
   type RecentTask,
   type CreateSubtaskInput,
   type CreateTaskCommentInput,
+  type TaskAttachment,
   type TaskComment,
   type TaskDetail,
   type TaskEditInput,
@@ -128,6 +129,13 @@ function renderCommentBody(
       part
     ),
   );
+}
+
+function formatFileSize(sizeBytes: number): string {
+  if (sizeBytes < 1024) return `${sizeBytes} B`;
+  if (sizeBytes < 1024 * 1024)
+    return `${(sizeBytes / 1024).toFixed(1).replace(/\.0$/, "")} KB`;
+  return `${(sizeBytes / (1024 * 1024)).toFixed(1).replace(/\.0$/, "")} MB`;
 }
 
 function dateLabel(value: string | null, emptyLabel = "No due date"): string {
@@ -390,6 +398,10 @@ function Dashboard({
   onDeleteTaskComment,
   onSetTaskCommentReaction,
   onRemoveTaskCommentReaction,
+  onLoadTaskAttachments,
+  onUploadTaskAttachment,
+  onDownloadTaskAttachment,
+  onDeleteTaskAttachment,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -461,6 +473,17 @@ function Dashboard({
     commentId: string,
     emoji: string,
   ) => Promise<void>;
+  onLoadTaskAttachments: (task: TaskDetailTarget) => Promise<TaskAttachment[]>;
+  onUploadTaskAttachment: (task: TaskDetail, file: File) => Promise<void>;
+  onDownloadTaskAttachment: (
+    task: TaskDetail,
+    attachmentId: string,
+    inline: boolean,
+  ) => Promise<Blob>;
+  onDeleteTaskAttachment: (
+    task: TaskDetail,
+    attachmentId: string,
+  ) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -526,6 +549,14 @@ function Dashboard({
   const [replyDraft, setReplyDraft] = useState("");
   const [replyMentionUserIds, setReplyMentionUserIds] = useState<string[]>([]);
   const [replySubmitting, setReplySubmitting] = useState(false);
+  const [taskAttachments, setTaskAttachments] = useState<TaskAttachment[]>([]);
+  const [taskAttachmentsLoading, setTaskAttachmentsLoading] = useState(false);
+  const [taskAttachmentsError, setTaskAttachmentsError] = useState("");
+  const [taskAttachmentRetry, setTaskAttachmentRetry] = useState(0);
+  const [attachmentFile, setAttachmentFile] = useState<File | null>(null);
+  const [attachmentSubmitting, setAttachmentSubmitting] = useState(false);
+  const [attachmentError, setAttachmentError] = useState("");
+  const [deletingAttachmentId, setDeletingAttachmentId] = useState("");
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [projectDescription, setProjectDescription] = useState("");
@@ -622,6 +653,8 @@ function Dashboard({
       setReplyingCommentId("");
       setReplyDraft("");
       setReplyMentionUserIds([]);
+      setAttachmentFile(null);
+      setAttachmentError("");
       return;
     }
     setTaskEditOpen(false);
@@ -637,6 +670,8 @@ function Dashboard({
     setReplyingCommentId("");
     setReplyDraft("");
     setReplyMentionUserIds([]);
+    setAttachmentFile(null);
+    setAttachmentError("");
     let current = true;
     setTaskDetail(null);
     setTaskDetailError("");
@@ -798,6 +833,37 @@ function Dashboard({
     taskDetail?.canUpdate,
     taskDetailTarget,
   ]);
+  useEffect(() => {
+    if (!taskDetailTarget) {
+      setTaskAttachments([]);
+      setTaskAttachmentsError("");
+      return;
+    }
+    let current = true;
+    setTaskAttachments([]);
+    setTaskAttachmentsError("");
+    setTaskAttachmentsLoading(true);
+    onLoadTaskAttachments(taskDetailTarget)
+      .then((attachments) => {
+        if (current) setTaskAttachments(attachments);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setTaskAttachments([]);
+          setTaskAttachmentsError(
+            cause instanceof Error
+              ? cause.message
+              : "Attachments could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setTaskAttachmentsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadTaskAttachments, taskAttachmentRetry, taskDetailTarget]);
   useEffect(() => {
     setTaskDetailNotice("");
   }, [taskDetailTarget?.id]);
@@ -1243,6 +1309,101 @@ function Dashboard({
     });
     setTaskComments(comments);
     return comments;
+  }
+
+  async function reloadTaskAttachments(task: TaskDetail) {
+    const attachments = await onLoadTaskAttachments({
+      id: task.id,
+      project: task.project,
+    });
+    setTaskAttachments(attachments);
+    return attachments;
+  }
+
+  async function submitTaskAttachment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!taskDetail || !attachmentFile) return;
+    const form = event.currentTarget;
+    setAttachmentSubmitting(true);
+    setAttachmentError("");
+    try {
+      await onUploadTaskAttachment(taskDetail, attachmentFile);
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+      await reloadTaskAttachments(latest);
+      setAttachmentFile(null);
+      form.reset();
+      setTaskDetailNotice("Attachment uploaded.");
+    } catch (cause) {
+      setAttachmentError(
+        cause instanceof Error
+          ? cause.message
+          : "Attachment could not be uploaded.",
+      );
+    } finally {
+      setAttachmentSubmitting(false);
+    }
+  }
+
+  async function openTaskAttachment(
+    attachment: TaskAttachment,
+    inline: boolean,
+  ) {
+    if (!taskDetail) return;
+    setAttachmentError("");
+    try {
+      const blob = await onDownloadTaskAttachment(
+        taskDetail,
+        attachment.id,
+        inline,
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      if (inline) {
+        link.target = "_blank";
+        link.rel = "noopener";
+      } else {
+        link.download = attachment.fileName;
+      }
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) {
+      setAttachmentError(
+        cause instanceof Error
+          ? cause.message
+          : "Attachment could not be opened.",
+      );
+    }
+  }
+
+  async function deleteSelectedAttachment(attachment: TaskAttachment) {
+    if (!taskDetail) return;
+    if (!window.confirm(`Delete ${attachment.fileName}?`)) return;
+    setDeletingAttachmentId(attachment.id);
+    setAttachmentError("");
+    try {
+      await onDeleteTaskAttachment(taskDetail, attachment.id);
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+      await reloadTaskAttachments(latest);
+    } catch (cause) {
+      setAttachmentError(
+        cause instanceof Error
+          ? cause.message
+          : "Attachment could not be deleted.",
+      );
+    } finally {
+      setDeletingAttachmentId("");
+    }
   }
 
   async function submitTaskComment(event: FormEvent<HTMLFormElement>) {
@@ -4573,6 +4734,172 @@ function Dashboard({
                       <section className="task-detail-section">
                         <div className="task-detail-section-heading">
                           <div>
+                            <h3>Attachments</h3>
+                            <p>
+                              {taskDetail.counts.attachments}{" "}
+                              {taskDetail.counts.attachments === 1
+                                ? "file"
+                                : "files"}
+                            </p>
+                          </div>
+                        </div>
+
+                        {taskDetail.canUpdate && (
+                          <form
+                            className="task-form task-attachment-form"
+                            onSubmit={submitTaskAttachment}
+                          >
+                            <label htmlFor="task-attachment-file">
+                              Upload attachment
+                            </label>
+                            <input
+                              accept=".pdf,.zip,.png,.jpg,.jpeg,.gif,.webp,.csv,.txt"
+                              id="task-attachment-file"
+                              onChange={(event) =>
+                                setAttachmentFile(
+                                  event.target.files?.[0] ?? null,
+                                )
+                              }
+                              required
+                              type="file"
+                            />
+                            <p className="form-note">
+                              PDF, ZIP, PNG, JPEG, GIF, WebP, CSV, or plain text
+                              up to 10 MB.
+                            </p>
+                            <div className="modal-actions">
+                              <button
+                                className="button button-primary"
+                                disabled={
+                                  attachmentSubmitting || !attachmentFile
+                                }
+                                type="submit"
+                              >
+                                {attachmentSubmitting
+                                  ? "Uploading…"
+                                  : "Upload attachment"}
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        {taskAttachmentsLoading ? (
+                          <p className="task-detail-empty" role="status">
+                            Loading attachments…
+                          </p>
+                        ) : taskAttachmentsError ? (
+                          <div className="task-detail-message" role="alert">
+                            <p>{taskAttachmentsError}</p>
+                            <button
+                              className="button button-secondary"
+                              onClick={() =>
+                                setTaskAttachmentRetry((retry) => retry + 1)
+                              }
+                              type="button"
+                            >
+                              Try again
+                            </button>
+                          </div>
+                        ) : taskAttachments.length ? (
+                          <ul className="task-attachments">
+                            {taskAttachments.map((attachment) => {
+                              const previewable =
+                                attachment.contentType === "application/pdf" ||
+                                attachment.contentType.startsWith("image/") ||
+                                attachment.contentType === "text/plain";
+                              return (
+                                <li
+                                  className="task-attachment"
+                                  key={attachment.id}
+                                >
+                                  <span
+                                    aria-hidden="true"
+                                    className="task-attachment-icon"
+                                  >
+                                    {attachment.contentType.startsWith("image/")
+                                      ? "IMG"
+                                      : attachment.contentType ===
+                                          "application/pdf"
+                                        ? "PDF"
+                                        : "FILE"}
+                                  </span>
+                                  <div className="task-attachment-main">
+                                    <strong>{attachment.fileName}</strong>
+                                    <small>
+                                      {attachment.uploadedBy.name}
+                                      {" · "}
+                                      {formatFileSize(attachment.sizeBytes)}
+                                      {" · "}
+                                      {relativeTime(attachment.createdAt)}
+                                    </small>
+                                    <div className="task-attachment-actions">
+                                      {previewable && (
+                                        <button
+                                          className="button button-secondary"
+                                          onClick={() =>
+                                            void openTaskAttachment(
+                                              attachment,
+                                              true,
+                                            )
+                                          }
+                                          type="button"
+                                        >
+                                          Preview
+                                        </button>
+                                      )}
+                                      <button
+                                        className="button button-secondary"
+                                        onClick={() =>
+                                          void openTaskAttachment(
+                                            attachment,
+                                            false,
+                                          )
+                                        }
+                                        type="button"
+                                      >
+                                        Download
+                                      </button>
+                                      {attachment.canDelete && (
+                                        <button
+                                          className="button button-secondary is-danger"
+                                          disabled={
+                                            deletingAttachmentId ===
+                                            attachment.id
+                                          }
+                                          onClick={() =>
+                                            void deleteSelectedAttachment(
+                                              attachment,
+                                            )
+                                          }
+                                          type="button"
+                                        >
+                                          {deletingAttachmentId ===
+                                          attachment.id
+                                            ? "Deleting…"
+                                            : "Delete"}
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="task-detail-empty">
+                            No attachments have been uploaded.
+                          </p>
+                        )}
+                        {attachmentError && (
+                          <p className="form-error" role="alert">
+                            {attachmentError}
+                          </p>
+                        )}
+                      </section>
+
+                      <section className="task-detail-section">
+                        <div className="task-detail-section-heading">
+                          <div>
                             <h3>Recent activity</h3>
                             <p>Latest task changes and events</p>
                           </div>
@@ -5294,6 +5621,59 @@ export default function Home() {
     await refreshTaskViews(task.project.id);
   }
 
+  const handleLoadTaskAttachments = useCallback(
+    async (task: TaskDetailTarget) => {
+      const response = await api.taskAttachments(
+        token,
+        organizationId,
+        task.project.id,
+        task.id,
+      );
+      return response.attachments;
+    },
+    [organizationId, token],
+  );
+
+  async function handleUploadTaskAttachment(task: TaskDetail, file: File) {
+    await api.uploadTaskAttachment(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      file,
+    );
+    await refreshTaskViews(task.project.id);
+  }
+
+  async function handleDownloadTaskAttachment(
+    task: TaskDetail,
+    attachmentId: string,
+    inline: boolean,
+  ) {
+    return api.downloadTaskAttachment(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      attachmentId,
+      inline,
+    );
+  }
+
+  async function handleDeleteTaskAttachment(
+    task: TaskDetail,
+    attachmentId: string,
+  ) {
+    await api.deleteTaskAttachment(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      attachmentId,
+    );
+    await refreshTaskViews(task.project.id);
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -5468,6 +5848,10 @@ export default function Home() {
         onDeleteTaskComment={handleDeleteTaskComment}
         onSetTaskCommentReaction={handleSetTaskCommentReaction}
         onRemoveTaskCommentReaction={handleRemoveTaskCommentReaction}
+        onLoadTaskAttachments={handleLoadTaskAttachments}
+        onUploadTaskAttachment={handleUploadTaskAttachment}
+        onDownloadTaskAttachment={handleDownloadTaskAttachment}
+        onDeleteTaskAttachment={handleDeleteTaskAttachment}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

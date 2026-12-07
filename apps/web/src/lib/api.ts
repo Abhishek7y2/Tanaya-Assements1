@@ -130,6 +130,17 @@ export interface TaskComment {
   replies: TaskComment[];
 }
 
+export interface TaskAttachment {
+  id: string;
+  fileName: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+  uploadedById: string;
+  uploadedBy: { id: string; name: string; email: string };
+  canDelete: boolean;
+}
+
 export interface CreateTaskCommentInput {
   body: string;
   parentId?: string | null;
@@ -237,7 +248,9 @@ async function request<T>(
 ): Promise<T> {
   const headers = new Headers();
   if (options.token) headers.set("Authorization", `Bearer ${options.token}`);
-  if (options.body !== undefined)
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
+  if (options.body !== undefined && !isFormData)
     headers.set("Content-Type", "application/json");
 
   let response: Response;
@@ -246,7 +259,11 @@ async function request<T>(
       method: options.method ?? "GET",
       headers,
       body:
-        options.body === undefined ? undefined : JSON.stringify(options.body),
+        options.body === undefined
+          ? undefined
+          : isFormData
+            ? (options.body as FormData)
+            : JSON.stringify(options.body),
       credentials: "include",
       cache: "no-store",
     });
@@ -451,6 +468,77 @@ export const api = {
   ) {
     return request<{ deleted: boolean; id: string }>(
       `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/comments/${commentId}`,
+      { token, method: "DELETE" },
+    );
+  },
+  taskAttachments(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+  ) {
+    return request<{ attachments: TaskAttachment[] }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/attachments`,
+      { token },
+    );
+  },
+  uploadTaskAttachment(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    file: File,
+  ) {
+    const formData = new FormData();
+    formData.append("file", file);
+    return request<{ attachment: TaskAttachment }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/attachments`,
+      { token, method: "POST", body: formData },
+    );
+  },
+  async downloadTaskAttachment(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    attachmentId: string,
+    inline = false,
+  ): Promise<Blob> {
+    const path = `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/attachments/${attachmentId}/download${inline ? "?inline=1" : ""}`;
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        credentials: "include",
+        cache: "no-store",
+      });
+    } catch {
+      throw new ApiError(
+        "WorkSphere API is unavailable. Check that the API service is running.",
+        0,
+      );
+    }
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as ApiEnvelope<
+        Record<string, never>
+      >;
+      throw new ApiError(
+        payload.error?.message ?? "The attachment could not be downloaded.",
+        response.status,
+        payload.error?.code,
+      );
+    }
+    return response.blob();
+  },
+  deleteTaskAttachment(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    attachmentId: string,
+  ) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/attachments/${attachmentId}`,
       { token, method: "DELETE" },
     );
   },
