@@ -685,6 +685,337 @@ describe("authentication and organization authorization", () => {
         .set("authorization", `Bearer ${memberAccessToken}`);
       expect(crossTenantTaskDetails.status).toBe(404);
 
+      const emptyTaskComments = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(emptyTaskComments.status).toBe(200);
+      expect(emptyTaskComments.body.data.comments).toEqual([]);
+
+      const invalidTaskComment = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: " " });
+      expect(invalidTaskComment.status).toBe(400);
+
+      const commentWithUnknownField = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "Valid body", unexpected: true });
+      expect(commentWithUnknownField.status).toBe(400);
+
+      const memberCommentCreated = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "First review note" });
+      expect(memberCommentCreated.status).toBe(201);
+      const memberCommentId = memberCommentCreated.body.data.comment
+        .id as string;
+      expect(memberCommentCreated.body.data.comment).toMatchObject({
+        body: "First review note",
+        authorId: member.id,
+        author: { id: member.id, name: "Test Member" },
+        canEdit: true,
+        canDelete: true,
+      });
+
+      const ownerCommentCreated = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ body: "Owner follow-up" });
+      expect(ownerCommentCreated.status).toBe(201);
+      const ownerCommentId = ownerCommentCreated.body.data.comment.id as string;
+
+      const taskComments = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(taskComments.status).toBe(200);
+      expect(taskComments.body.data.comments).toHaveLength(2);
+      expect(taskComments.body.data.comments[0]).toMatchObject({
+        id: memberCommentId,
+        canEdit: true,
+        canDelete: true,
+      });
+      expect(taskComments.body.data.comments[1]).toMatchObject({
+        id: ownerCommentId,
+        canEdit: false,
+        canDelete: false,
+      });
+
+      const commentAddedActivity = await prisma.activityEvent.findFirst({
+        where: {
+          organizationId: orgA.id,
+          projectId,
+          taskId,
+          action: "COMMENT_ADDED",
+        },
+      });
+      expect(commentAddedActivity).not.toBeNull();
+
+      const editOtherComment = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "Member cannot edit owner comment" });
+      expect(editOtherComment.status).toBe(403);
+
+      const memberCommentEdited = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${memberCommentId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "First review note, updated" });
+      expect(memberCommentEdited.status).toBe(200);
+      expect(memberCommentEdited.body.data.comment).toMatchObject({
+        id: memberCommentId,
+        body: "First review note, updated",
+        canEdit: true,
+        canDelete: true,
+      });
+
+      const deleteOtherComment = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(deleteOtherComment.status).toBe(403);
+
+      const crossTenantTaskComments = await request(app)
+        .get(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(crossTenantTaskComments.status).toBe(404);
+
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.VIEWER },
+      });
+      const viewerCommentCreate = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "Viewer cannot comment" });
+      expect(viewerCommentCreate.status).toBe(403);
+      const viewerCommentEdit = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${memberCommentId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "Viewer cannot edit" });
+      expect(viewerCommentEdit.status).toBe(403);
+      const viewerTaskComments = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(viewerTaskComments.status).toBe(200);
+      expect(
+        viewerTaskComments.body.data.comments.find(
+          (comment: { id: string }) => comment.id === memberCommentId,
+        ),
+      ).toMatchObject({ canEdit: false, canDelete: false });
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.CONTRIBUTOR },
+      });
+
+      const ownerDeletesMemberComment = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${memberCommentId}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(ownerDeletesMemberComment.status).toBe(200);
+
+      const ownerCommentEdited = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ body: "Owner follow-up, updated" });
+      expect(ownerCommentEdited.status).toBe(200);
+      expect(ownerCommentEdited.body.data.comment.body).toBe(
+        "Owner follow-up, updated",
+      );
+
+      const finalTaskComments = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(finalTaskComments.body.data.comments).toEqual([
+        expect.objectContaining({
+          id: ownerCommentId,
+          body: "Owner follow-up, updated",
+        }),
+      ]);
+
+      const invalidCommentParent = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "Reply to missing parent", parentId: "missing-comment" });
+      expect(invalidCommentParent.status).toBe(400);
+      expect(invalidCommentParent.body.error.code).toBe(
+        "INVALID_PARENT_COMMENT",
+      );
+
+      const invalidCommentMention = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          body: "Mentioning a non-member",
+          mentionUserIds: [`missing-user-${suffix}`],
+        });
+      expect(invalidCommentMention.status).toBe(400);
+      expect(invalidCommentMention.body.error.code).toBe("INVALID_MENTION");
+
+      const commentReplyCreated = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          body: "@Test Member replying to the owner follow-up",
+          parentId: ownerCommentId,
+          mentionUserIds: [member.id],
+        });
+      expect(commentReplyCreated.status).toBe(201);
+      const commentReplyId = commentReplyCreated.body.data.comment.id as string;
+      expect(commentReplyCreated.body.data.comment).toMatchObject({
+        body: "@Test Member replying to the owner follow-up",
+        parentId: ownerCommentId,
+        authorId: member.id,
+        mentions: [
+          expect.objectContaining({ id: member.id, name: "Test Member" }),
+        ],
+        reactions: [],
+        replies: [],
+      });
+
+      const nestedCommentReply = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ body: "Nested replies are blocked", parentId: commentReplyId });
+      expect(nestedCommentReply.status).toBe(400);
+      expect(nestedCommentReply.body.error.code).toBe(
+        "NESTED_COMMENT_NOT_ALLOWED",
+      );
+
+      const taskCommentsWithReply = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(taskCommentsWithReply.status).toBe(200);
+      expect(taskCommentsWithReply.body.data.comments).toHaveLength(1);
+      expect(taskCommentsWithReply.body.data.comments[0]).toMatchObject({
+        id: ownerCommentId,
+        replies: [
+          expect.objectContaining({
+            id: commentReplyId,
+            parentId: ownerCommentId,
+            mentions: [
+              expect.objectContaining({ id: member.id, name: "Test Member" }),
+            ],
+          }),
+        ],
+      });
+
+      const invalidCommentReaction = await request(app)
+        .put(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}/reactions`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ emoji: "🚀" });
+      expect(invalidCommentReaction.status).toBe(400);
+
+      const memberCommentReaction = await request(app)
+        .put(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}/reactions`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ emoji: "👍" });
+      expect(memberCommentReaction.status).toBe(200);
+      expect(memberCommentReaction.body.data.reactions).toEqual([
+        { emoji: "👍", count: 1, reactedByMe: true },
+      ]);
+
+      const repeatedCommentReaction = await request(app)
+        .put(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}/reactions`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ emoji: "👍" });
+      expect(repeatedCommentReaction.status).toBe(200);
+      expect(repeatedCommentReaction.body.data.reactions).toEqual([
+        { emoji: "👍", count: 1, reactedByMe: true },
+      ]);
+
+      const ownerCommentReaction = await request(app)
+        .put(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}/reactions`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ emoji: "👍" });
+      expect(ownerCommentReaction.status).toBe(200);
+      expect(ownerCommentReaction.body.data.reactions).toEqual([
+        { emoji: "👍", count: 2, reactedByMe: true },
+      ]);
+
+      const removedCommentReaction = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}/reactions`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ emoji: "👍" });
+      expect(removedCommentReaction.status).toBe(200);
+      expect(removedCommentReaction.body.data.reactions).toEqual([
+        { emoji: "👍", count: 1, reactedByMe: false },
+      ]);
+
+      const crossTenantCommentReaction = await request(app)
+        .put(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}/reactions`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ emoji: "❤️" });
+      expect(crossTenantCommentReaction.status).toBe(404);
+
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.VIEWER },
+      });
+      const viewerCommentReaction = await request(app)
+        .put(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/comments/${ownerCommentId}/reactions`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ emoji: "❤️" });
+      expect(viewerCommentReaction.status).toBe(403);
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.CONTRIBUTOR },
+      });
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);

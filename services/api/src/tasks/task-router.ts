@@ -78,6 +78,178 @@ function sendProjectAccessError(
   });
 }
 
+async function canModerateComments(
+  auth: AuthContext,
+  organizationId: string,
+  projectId: string,
+): Promise<boolean> {
+  if (
+    auth.organizationRole === OrganizationRole.OWNER ||
+    auth.organizationRole === OrganizationRole.PROJECT_MANAGER
+  )
+    return true;
+  const membership = await prisma.projectMembership.findFirst({
+    where: { organizationId, projectId, userId: auth.userId },
+    select: { accessRole: true },
+  });
+  return membership?.accessRole === ProjectAccessRole.MANAGER;
+}
+
+function parseCommentBody(value: unknown): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const body = value as Record<string, unknown>;
+  if (Object.keys(body).some((field) => field !== "body")) return null;
+  if (typeof body.body !== "string") return null;
+  const text = body.body.trim();
+  return text.length >= 1 && text.length <= 2000 ? text : null;
+}
+
+interface CommentUserSummary {
+  id: string;
+  name: string;
+  email: string;
+}
+
+interface CommentReactionSummary {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
+interface CommentApiShape {
+  id: string;
+  body: string;
+  parentId: string | null;
+  authorId: string;
+  createdAt: Date;
+  updatedAt: Date;
+  author: CommentUserSummary;
+  mentions: CommentUserSummary[];
+  reactions: CommentReactionSummary[];
+  canEdit: boolean;
+  canDelete: boolean;
+  replies: CommentApiShape[];
+}
+
+const allowedReactionEmojis = new Set(["👍", "❤️", "🎉", "👀"]);
+
+function parseCommentPayload(value: unknown): {
+  body: string;
+  parentId: string | null;
+  mentionUserIds: string[];
+} | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const payload = value as Record<string, unknown>;
+  if (
+    Object.keys(payload).some(
+      (field) => !["body", "parentId", "mentionUserIds"].includes(field),
+    )
+  )
+    return null;
+  if (typeof payload.body !== "string") return null;
+  const body = payload.body.trim();
+  if (body.length < 1 || body.length > 2000) return null;
+
+  let parentId: string | null = null;
+  if (
+    payload.parentId !== undefined &&
+    payload.parentId !== null &&
+    payload.parentId !== ""
+  ) {
+    if (typeof payload.parentId !== "string" || !payload.parentId.trim())
+      return null;
+    parentId = payload.parentId.trim();
+  }
+
+  const mentionUserIds: string[] = [];
+  if (payload.mentionUserIds !== undefined) {
+    if (!Array.isArray(payload.mentionUserIds)) return null;
+    if (payload.mentionUserIds.length > 50) return null;
+    for (const mentionUserId of payload.mentionUserIds) {
+      if (typeof mentionUserId !== "string" || !mentionUserId.trim())
+        return null;
+      const userId = mentionUserId.trim();
+      if (!mentionUserIds.includes(userId)) mentionUserIds.push(userId);
+    }
+  }
+  return { body, parentId, mentionUserIds };
+}
+
+function parseReactionEmoji(value: unknown): string | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const body = value as Record<string, unknown>;
+  if (Object.keys(body).some((field) => field !== "emoji")) return null;
+  return typeof body.emoji === "string" && allowedReactionEmojis.has(body.emoji)
+    ? body.emoji
+    : null;
+}
+
+function groupCommentReactions(
+  reactions: { emoji: string; userId: string }[],
+  currentUserId: string,
+): CommentReactionSummary[] {
+  const grouped = new Map<string, CommentReactionSummary>();
+  for (const reaction of reactions) {
+    const existing = grouped.get(reaction.emoji);
+    if (existing) {
+      existing.count += 1;
+      existing.reactedByMe ||= reaction.userId === currentUserId;
+    } else {
+      grouped.set(reaction.emoji, {
+        emoji: reaction.emoji,
+        count: 1,
+        reactedByMe: reaction.userId === currentUserId,
+      });
+    }
+  }
+  return [...grouped.values()];
+}
+
+function shapeComment(
+  comment: {
+    id: string;
+    body: string;
+    parentId: string | null;
+    authorId: string;
+    createdAt: Date;
+    updatedAt: Date;
+    author: CommentUserSummary;
+    mentions: { user: { user: CommentUserSummary } }[];
+    reactions: { emoji: string; userId: string }[];
+  },
+  currentUserId: string,
+  canEdit: boolean,
+  canDelete: boolean,
+): CommentApiShape {
+  return {
+    id: comment.id,
+    body: comment.body,
+    parentId: comment.parentId,
+    authorId: comment.authorId,
+    createdAt: comment.createdAt,
+    updatedAt: comment.updatedAt,
+    author: comment.author,
+    mentions: comment.mentions.map((mention) => mention.user.user),
+    reactions: groupCommentReactions(comment.reactions, currentUserId),
+    canEdit,
+    canDelete,
+    replies: [],
+  };
+}
+
+function sendTaskNotFound(res: Response) {
+  res.status(404).json({
+    error: {
+      code: "TASK_NOT_FOUND",
+      message: "The requested task was not found in this project.",
+      requestId: res.locals.requestId,
+    },
+  });
+}
+
 taskRouter.get(
   "/:organizationId/tasks",
   requireAuth,
@@ -1281,6 +1453,580 @@ taskRouter.patch(
       return;
     }
     res.status(200).json({ data: { subtask: result.subtask } });
+  },
+);
+
+taskRouter.get(
+  "/:organizationId/projects/:projectId/tasks/:taskId/comments",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, organizationId, projectId },
+      select: { id: true },
+    });
+    if (!task) return sendTaskNotFound(res);
+
+    const canUpdate =
+      (await projectAccess(auth, organizationId, projectId, true)) ===
+      "allowed";
+    const canModerate = await canModerateComments(
+      auth,
+      organizationId,
+      projectId,
+    );
+    const comments = await prisma.comment.findMany({
+      where: { organizationId, taskId },
+      orderBy: { createdAt: "asc" },
+      select: {
+        id: true,
+        body: true,
+        parentId: true,
+        authorId: true,
+        createdAt: true,
+        updatedAt: true,
+        author: {
+          select: { id: true, name: true, email: true },
+        },
+        mentions: {
+          orderBy: { createdAt: "asc" },
+          select: {
+            user: {
+              select: {
+                user: { select: { id: true, name: true, email: true } },
+              },
+            },
+          },
+        },
+        reactions: {
+          orderBy: { createdAt: "asc" },
+          select: { emoji: true, userId: true },
+        },
+      },
+    });
+    const shapedComments = comments.map((comment) =>
+      shapeComment(
+        comment,
+        auth.userId,
+        canUpdate && comment.authorId === auth.userId,
+        canUpdate && (comment.authorId === auth.userId || canModerate),
+      ),
+    );
+    const topLevelComments = shapedComments
+      .filter((comment) => comment.parentId === null)
+      .map((comment) => ({
+        ...comment,
+        replies: shapedComments.filter(
+          (reply) => reply.parentId === comment.id,
+        ),
+      }));
+    res.status(200).json({
+      data: {
+        comments: topLevelComments,
+      },
+    });
+  },
+);
+
+taskRouter.post(
+  "/:organizationId/projects/:projectId/tasks/:taskId/comments",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const payload = parseCommentPayload(req.body);
+    if (!payload) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide a comment body up to 2000 characters, optional parentId, and up to 50 mentionUserIds.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const { body, parentId, mentionUserIds } = payload;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true },
+      });
+      if (!task) return { kind: "not-found" as const };
+
+      if (parentId) {
+        const parent = await tx.comment.findFirst({
+          where: { id: parentId, organizationId, taskId },
+          select: { id: true, parentId: true },
+        });
+        if (!parent) return { kind: "invalid-parent" as const };
+        if (parent.parentId !== null) return { kind: "nested" as const };
+      }
+
+      if (mentionUserIds.length) {
+        const memberships = await tx.projectMembership.findMany({
+          where: {
+            organizationId,
+            projectId,
+            userId: { in: mentionUserIds },
+          },
+          select: {
+            userId: true,
+            member: { select: { status: true } },
+          },
+        });
+        const activeMentionIds = new Set(
+          memberships
+            .filter(({ member }) => member.status === MembershipStatus.ACTIVE)
+            .map(({ userId }) => userId),
+        );
+        if (mentionUserIds.some((userId) => !activeMentionIds.has(userId)))
+          return { kind: "invalid-mention" as const };
+      }
+
+      const comment = await tx.comment.create({
+        data: {
+          organizationId,
+          taskId,
+          parentId,
+          authorId: auth.userId,
+          body,
+          mentions: {
+            create: mentionUserIds.map((userId) => ({ userId })),
+          },
+        },
+        select: {
+          id: true,
+          body: true,
+          parentId: true,
+          authorId: true,
+          createdAt: true,
+          updatedAt: true,
+          author: {
+            select: { id: true, name: true, email: true },
+          },
+          mentions: {
+            orderBy: { createdAt: "asc" },
+            select: {
+              user: {
+                select: {
+                  user: { select: { id: true, name: true, email: true } },
+                },
+              },
+            },
+          },
+          reactions: {
+            orderBy: { createdAt: "asc" },
+            select: { emoji: true, userId: true },
+          },
+        },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          action: ActivityAction.COMMENT_ADDED,
+          details: {
+            commentId: comment.id,
+            parentId,
+            mentionUserIds,
+          },
+        },
+      });
+      return { kind: "created" as const, comment };
+    });
+
+    if (result.kind === "not-found") return sendTaskNotFound(res);
+    if (result.kind === "invalid-parent") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_PARENT_COMMENT",
+          message: "The reply parent must be a comment on this task.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "nested") {
+      res.status(400).json({
+        error: {
+          code: "NESTED_COMMENT_NOT_ALLOWED",
+          message: "Replies can only be added to top-level comments.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "invalid-mention") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_MENTION",
+          message: "Mentioned users must be active members of this project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(201).json({
+      data: {
+        comment: shapeComment(result.comment, auth.userId, true, true),
+      },
+    });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const commentId = param(req, "commentId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const body = parseCommentBody(req.body);
+    if (!body) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Provide a comment body up to 2000 characters.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true },
+      });
+      if (!task) return { kind: "task-not-found" as const };
+
+      const current = await tx.comment.findFirst({
+        where: { id: commentId, organizationId, taskId },
+        select: { id: true, authorId: true },
+      });
+      if (!current) return { kind: "comment-not-found" as const };
+      if (current.authorId !== auth.userId)
+        return { kind: "forbidden" as const };
+
+      const comment = await tx.comment.update({
+        where: { id: commentId, organizationId, taskId },
+        data: { body },
+        select: {
+          id: true,
+          body: true,
+          parentId: true,
+          authorId: true,
+          createdAt: true,
+          updatedAt: true,
+          author: {
+            select: { id: true, name: true, email: true },
+          },
+          mentions: {
+            orderBy: { createdAt: "asc" },
+            select: {
+              user: {
+                select: {
+                  user: { select: { id: true, name: true, email: true } },
+                },
+              },
+            },
+          },
+          reactions: {
+            orderBy: { createdAt: "asc" },
+            select: { emoji: true, userId: true },
+          },
+        },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          action: ActivityAction.TASK_UPDATED,
+          details: { commentUpdated: comment.id },
+        },
+      });
+      return { kind: "updated" as const, comment };
+    });
+
+    if (result.kind === "task-not-found") return sendTaskNotFound(res);
+    if (result.kind === "comment-not-found") {
+      res.status(404).json({
+        error: {
+          code: "COMMENT_NOT_FOUND",
+          message: "The requested comment was not found on this task.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "forbidden") {
+      res.status(403).json({
+        error: {
+          code: "FORBIDDEN",
+          message: "Only the comment author can edit this comment.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({
+      data: {
+        comment: shapeComment(result.comment, auth.userId, true, true),
+      },
+    });
+  },
+);
+
+taskRouter.delete(
+  "/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const commentId = param(req, "commentId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const canModerate = await canModerateComments(
+      auth,
+      organizationId,
+      projectId,
+    );
+    const result = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true },
+      });
+      if (!task) return { kind: "task-not-found" as const };
+
+      const current = await tx.comment.findFirst({
+        where: { id: commentId, organizationId, taskId },
+        select: { id: true, authorId: true },
+      });
+      if (!current) return { kind: "comment-not-found" as const };
+      if (current.authorId !== auth.userId && !canModerate)
+        return { kind: "forbidden" as const };
+
+      await tx.comment.delete({
+        where: { id: commentId, organizationId, taskId },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          action: ActivityAction.TASK_UPDATED,
+          details: { commentDeleted: commentId },
+        },
+      });
+      return { kind: "deleted" as const };
+    });
+
+    if (result.kind === "task-not-found") return sendTaskNotFound(res);
+    if (result.kind === "comment-not-found") {
+      res.status(404).json({
+        error: {
+          code: "COMMENT_NOT_FOUND",
+          message: "The requested comment was not found on this task.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "forbidden") {
+      res.status(403).json({
+        error: {
+          code: "FORBIDDEN",
+          message: "You cannot delete this comment.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({ data: { deleted: true, id: commentId } });
+  },
+);
+
+taskRouter.put(
+  "/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId/reactions",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const commentId = param(req, "commentId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const emoji = parseReactionEmoji(req.body);
+    if (!emoji) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Provide a supported reaction emoji.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true },
+      });
+      if (!task) return { kind: "task-not-found" as const };
+      const comment = await tx.comment.findFirst({
+        where: { id: commentId, organizationId, taskId },
+        select: { id: true },
+      });
+      if (!comment) return { kind: "comment-not-found" as const };
+
+      await tx.commentReaction.upsert({
+        where: {
+          commentId_userId_emoji: {
+            commentId,
+            userId: auth.userId,
+            emoji,
+          },
+        },
+        create: {
+          organizationId,
+          commentId,
+          userId: auth.userId,
+          emoji,
+        },
+        update: {},
+      });
+      const reactions = await tx.commentReaction.findMany({
+        where: { organizationId, commentId },
+        orderBy: { createdAt: "asc" },
+        select: { emoji: true, userId: true },
+      });
+      return {
+        kind: "updated" as const,
+        reactions: groupCommentReactions(reactions, auth.userId),
+      };
+    });
+
+    if (result.kind === "task-not-found") return sendTaskNotFound(res);
+    if (result.kind === "comment-not-found") {
+      res.status(404).json({
+        error: {
+          code: "COMMENT_NOT_FOUND",
+          message: "The requested comment was not found on this task.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({
+      data: { commentId, reactions: result.reactions },
+    });
+  },
+);
+
+taskRouter.delete(
+  "/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId/reactions",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const commentId = param(req, "commentId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const emoji = parseReactionEmoji(req.body);
+    if (!emoji) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Provide a supported reaction emoji.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const task = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true },
+      });
+      if (!task) return { kind: "task-not-found" as const };
+      const comment = await tx.comment.findFirst({
+        where: { id: commentId, organizationId, taskId },
+        select: { id: true },
+      });
+      if (!comment) return { kind: "comment-not-found" as const };
+
+      await tx.commentReaction.deleteMany({
+        where: {
+          organizationId,
+          commentId,
+          userId: auth.userId,
+          emoji,
+        },
+      });
+      const reactions = await tx.commentReaction.findMany({
+        where: { organizationId, commentId },
+        orderBy: { createdAt: "asc" },
+        select: { emoji: true, userId: true },
+      });
+      return {
+        kind: "updated" as const,
+        reactions: groupCommentReactions(reactions, auth.userId),
+      };
+    });
+
+    if (result.kind === "task-not-found") return sendTaskNotFound(res);
+    if (result.kind === "comment-not-found") {
+      res.status(404).json({
+        error: {
+          code: "COMMENT_NOT_FOUND",
+          message: "The requested comment was not found on this task.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({
+      data: { commentId, reactions: result.reactions },
+    });
   },
 );
 

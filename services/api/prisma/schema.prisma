@@ -108,15 +108,15 @@ model User {
 
   memberships      Membership[]
   authSessions     AuthSession[]
-  sentInvitations  Invitation[]       @relation("InvitationSender")
-  acceptedInvites  Invitation[]       @relation("InvitationAcceptor")
-  createdProjects  Project[]          @relation("ProjectCreator")
-  createdTasks     Task[]             @relation("TaskCreator")
+  sentInvitations  Invitation[]    @relation("InvitationSender")
+  acceptedInvites  Invitation[]    @relation("InvitationAcceptor")
+  createdProjects  Project[]       @relation("ProjectCreator")
+  createdTasks     Task[]          @relation("TaskCreator")
   authoredComments Comment[]
   uploadedFiles    Attachment[]
   activityEvents   ActivityEvent[]
   auditLogs        AuditLog[]
-  createdWorkflows  WorkflowRule[]
+  createdWorkflows WorkflowRule[]
 
   @@index([createdAt])
 }
@@ -129,17 +129,19 @@ model Organization {
   createdAt DateTime           @default(now())
   updatedAt DateTime           @updatedAt
 
-  memberships   Membership[]
-  teams         Team[]
-  invitations   Invitation[]
-  projects      Project[]
-  milestones    Milestone[]
-  tasks         Task[]
-  comments      Comment[]
-  attachments   Attachment[]
-  activityEvents ActivityEvent[]
-  auditLogs     AuditLog[]
-  workflowRules WorkflowRule[]
+  memberships      Membership[]
+  teams            Team[]
+  invitations      Invitation[]
+  projects         Project[]
+  milestones       Milestone[]
+  tasks            Task[]
+  comments         Comment[]
+  commentMentions  CommentMention[]
+  commentReactions CommentReaction[]
+  attachments      Attachment[]
+  activityEvents   ActivityEvent[]
+  auditLogs        AuditLog[]
+  workflowRules    WorkflowRule[]
 
   @@index([status, createdAt])
 }
@@ -153,11 +155,13 @@ model Membership {
   joinedAt       DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
-  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  user         User            @relation(fields: [userId], references: [id], onDelete: Restrict)
-  teamLinks    TeamMembership[]
-  projectLinks ProjectMembership[]
-  assignedTasks Task[]          @relation("TaskAssignee")
+  organization     Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  user             User                @relation(fields: [userId], references: [id], onDelete: Restrict)
+  teamLinks        TeamMembership[]
+  projectLinks     ProjectMembership[]
+  assignedTasks    Task[]              @relation("TaskAssignee")
+  commentMentions  CommentMention[]    @relation("CommentMentions")
+  commentReactions CommentReaction[]   @relation("CommentReactions")
 
   @@unique([userId, organizationId])
   @@unique([id, organizationId])
@@ -204,7 +208,7 @@ model TeamMembership {
   userId         String
   createdAt      DateTime @default(now())
 
-  team Team       @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  team   Team       @relation(fields: [teamId, organizationId], references: [id, organizationId], onDelete: Restrict)
   member Membership @relation(fields: [userId, organizationId], references: [userId, organizationId], onDelete: Restrict)
 
   @@unique([teamId, userId])
@@ -245,11 +249,11 @@ model Project {
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  createdBy    User              @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  memberships  ProjectMembership[]
-  milestones   Milestone[]
-  tasks        Task[]
+  organization   Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy      User                @relation("ProjectCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  memberships    ProjectMembership[]
+  milestones     Milestone[]
+  tasks          Task[]
   activityEvents ActivityEvent[]
 
   @@unique([id, organizationId])
@@ -313,15 +317,15 @@ model Task {
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  project      Project      @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  milestone    Milestone?   @relation(fields: [milestoneId, organizationId, projectId], references: [id, organizationId, projectId], onDelete: Restrict)
-  parent       Task?        @relation("TaskSubtasks", fields: [parentId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  children     Task[]       @relation("TaskSubtasks")
-  assignee     Membership?  @relation("TaskAssignee", fields: [assigneeId, organizationId], references: [userId, organizationId], onDelete: Restrict)
-  createdBy    User         @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  comments     Comment[]
-  attachments  Attachment[]
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  project        Project         @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  milestone      Milestone?      @relation(fields: [milestoneId, organizationId, projectId], references: [id, organizationId, projectId], onDelete: Restrict)
+  parent         Task?           @relation("TaskSubtasks", fields: [parentId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  children       Task[]          @relation("TaskSubtasks")
+  assignee       Membership?     @relation("TaskAssignee", fields: [assigneeId, organizationId], references: [userId, organizationId], onDelete: Restrict)
+  createdBy      User            @relation("TaskCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  comments       Comment[]
+  attachments    Attachment[]
   activityEvents ActivityEvent[]
 
   @@unique([id, organizationId])
@@ -336,16 +340,55 @@ model Comment {
   id             String   @id @default(cuid())
   organizationId String
   taskId         String
+  parentId       String?
   authorId       String
   body           String
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  task         Task         @relation(fields: [taskId, organizationId], references: [id, organizationId], onDelete: Restrict)
-  author       User         @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  task         Task              @relation(fields: [taskId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  parent       Comment?          @relation("CommentReplies", fields: [parentId, organizationId, taskId], references: [id, organizationId, taskId], onDelete: Cascade)
+  replies      Comment[]         @relation("CommentReplies")
+  author       User              @relation(fields: [authorId], references: [id], onDelete: Restrict)
+  mentions     CommentMention[]
+  reactions    CommentReaction[]
 
+  @@unique([id, organizationId])
+  @@unique([id, organizationId, taskId])
   @@index([organizationId, taskId, createdAt])
+  @@index([organizationId, parentId, createdAt])
+}
+
+model CommentMention {
+  id             String   @id @default(cuid())
+  organizationId String
+  commentId      String
+  userId         String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  comment      Comment      @relation(fields: [commentId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  user         Membership   @relation("CommentMentions", fields: [userId, organizationId], references: [userId, organizationId], onDelete: Cascade)
+
+  @@unique([commentId, userId])
+  @@index([organizationId, userId])
+}
+
+model CommentReaction {
+  id             String   @id @default(cuid())
+  organizationId String
+  commentId      String
+  userId         String
+  emoji          String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  comment      Comment      @relation(fields: [commentId, organizationId], references: [id, organizationId], onDelete: Cascade)
+  user         Membership   @relation("CommentReactions", fields: [userId, organizationId], references: [userId, organizationId], onDelete: Cascade)
+
+  @@unique([commentId, userId, emoji])
+  @@index([organizationId, commentId])
 }
 
 model Attachment {
@@ -399,7 +442,7 @@ model AuditLog {
   createdAt      DateTime @default(now())
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
-  actor        User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actor        User?         @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, createdAt])
   @@index([actorId, createdAt])
@@ -411,7 +454,7 @@ model WorkflowRule {
   organizationId String
   createdById    String
   name           String
-  event           WorkflowEvent
+  event          WorkflowEvent
   conditions     Json
   actions        Json
   enabled        Boolean       @default(true)

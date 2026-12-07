@@ -109,6 +109,33 @@ export interface TaskSubtask {
   assignee: { id: string; name: string; email: string } | null;
 }
 
+export interface TaskCommentReaction {
+  emoji: string;
+  count: number;
+  reactedByMe: boolean;
+}
+
+export interface TaskComment {
+  id: string;
+  body: string;
+  parentId: string | null;
+  authorId: string;
+  createdAt: string;
+  updatedAt: string;
+  author: { id: string; name: string; email: string };
+  mentions: { id: string; name: string; email: string }[];
+  reactions: TaskCommentReaction[];
+  canEdit: boolean;
+  canDelete: boolean;
+  replies: TaskComment[];
+}
+
+export interface CreateTaskCommentInput {
+  body: string;
+  parentId?: string | null;
+  mentionUserIds?: string[];
+}
+
 export interface TaskDetail {
   id: string;
   title: string;
@@ -345,6 +372,86 @@ export const api = {
     }>(
       `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}/status`,
       { token, method: "PATCH", body: { status, expectedVersion } },
+    );
+  },
+  taskComments(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+  ) {
+    return request<{ comments: TaskComment[] }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/comments`,
+      { token },
+    );
+  },
+  createTaskComment(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    data: CreateTaskCommentInput,
+  ) {
+    return request<{ comment: TaskComment }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/comments`,
+      { token, method: "POST", body: data },
+    );
+  },
+  setTaskCommentReaction(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    commentId: string,
+    emoji: string,
+  ) {
+    return request<{
+      commentId: string;
+      reactions: TaskCommentReaction[];
+    }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/comments/${commentId}/reactions`,
+      { token, method: "PUT", body: { emoji } },
+    );
+  },
+  removeTaskCommentReaction(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    commentId: string,
+    emoji: string,
+  ) {
+    return request<{
+      commentId: string;
+      reactions: TaskCommentReaction[];
+    }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/comments/${commentId}/reactions`,
+      { token, method: "DELETE", body: { emoji } },
+    );
+  },
+  updateTaskComment(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    commentId: string,
+    body: string,
+  ) {
+    return request<{ comment: TaskComment }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/comments/${commentId}`,
+      { token, method: "PATCH", body: { body } },
+    );
+  },
+  deleteTaskComment(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    commentId: string,
+  ) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/comments/${commentId}`,
+      { token, method: "DELETE" },
     );
   },
   projectMembers(token: string, organizationId: string, projectId: string) {

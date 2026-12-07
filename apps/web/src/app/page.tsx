@@ -6,6 +6,7 @@ import {
   useMemo,
   useState,
   type FormEvent,
+  type ReactNode,
 } from "react";
 import {
   api,
@@ -22,6 +23,8 @@ import {
   type MyTasksData,
   type RecentTask,
   type CreateSubtaskInput,
+  type CreateTaskCommentInput,
+  type TaskComment,
   type TaskDetail,
   type TaskEditInput,
   type TaskSubtask,
@@ -45,6 +48,7 @@ type CreateTaskInput = {
 type TaskListSortField =
   "title" | "assignee" | "dueDate" | "priority" | "status";
 const taskStatuses = ["TODO", "IN_PROGRESS", "IN_REVIEW", "BLOCKED", "DONE"];
+const commentReactionEmojis = ["👍", "❤️", "🎉", "👀"];
 const emptyMyTasks: MyTasksData = {
   tasks: [],
   summary: { total: 0, dueToday: 0, overdue: 0, inProgress: 0, completed: 0 },
@@ -100,6 +104,30 @@ function activityDescription(action: string): string {
     ATTACHMENT_ADDED: "added an attachment",
   };
   return descriptions[action] ?? displayRole(action).toLowerCase();
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function renderCommentBody(
+  body: string,
+  mentions: TaskComment["mentions"],
+): ReactNode {
+  if (!mentions.length) return body;
+  const tokens = mentions
+    .map((mention) => `@${mention.name}`)
+    .sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(`(${tokens.map(escapeRegExp).join("|")})`, "g");
+  return body.split(pattern).map((part, index) =>
+    tokens.includes(part) ? (
+      <span className="comment-mention" key={index}>
+        {part}
+      </span>
+    ) : (
+      part
+    ),
+  );
 }
 
 function dateLabel(value: string | null, emptyLabel = "No due date"): string {
@@ -356,6 +384,12 @@ function Dashboard({
   onUpdateTaskDetails,
   onCreateSubtask,
   onUpdateSubtaskStatus,
+  onLoadTaskComments,
+  onCreateTaskComment,
+  onUpdateTaskComment,
+  onDeleteTaskComment,
+  onSetTaskCommentReaction,
+  onRemoveTaskCommentReaction,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -406,6 +440,27 @@ function Dashboard({
     subtask: TaskSubtask,
     status: "TODO" | "DONE",
   ) => Promise<void>;
+  onLoadTaskComments: (task: TaskDetailTarget) => Promise<TaskComment[]>;
+  onCreateTaskComment: (
+    task: TaskDetail,
+    data: CreateTaskCommentInput,
+  ) => Promise<void>;
+  onUpdateTaskComment: (
+    task: TaskDetail,
+    commentId: string,
+    body: string,
+  ) => Promise<void>;
+  onDeleteTaskComment: (task: TaskDetail, commentId: string) => Promise<void>;
+  onSetTaskCommentReaction: (
+    task: TaskDetail,
+    commentId: string,
+    emoji: string,
+  ) => Promise<void>;
+  onRemoveTaskCommentReaction: (
+    task: TaskDetail,
+    commentId: string,
+    emoji: string,
+  ) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -450,6 +505,27 @@ function Dashboard({
   const [subtaskSubmitting, setSubtaskSubmitting] = useState(false);
   const [subtaskError, setSubtaskError] = useState("");
   const [updatingSubtaskId, setUpdatingSubtaskId] = useState("");
+  const [taskComments, setTaskComments] = useState<TaskComment[]>([]);
+  const [taskCommentsLoading, setTaskCommentsLoading] = useState(false);
+  const [taskCommentsError, setTaskCommentsError] = useState("");
+  const [taskCommentRetry, setTaskCommentRetry] = useState(0);
+  const [commentDraft, setCommentDraft] = useState("");
+  const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [commentError, setCommentError] = useState("");
+  const [editingCommentId, setEditingCommentId] = useState("");
+  const [editingCommentBody, setEditingCommentBody] = useState("");
+  const [commentActionId, setCommentActionId] = useState("");
+  const [commentMembers, setCommentMembers] = useState<ProjectTaskMember[]>([]);
+  const [commentMembersLoading, setCommentMembersLoading] = useState(false);
+  const [commentMembersRetry, setCommentMembersRetry] = useState(0);
+  const [commentMembersError, setCommentMembersError] = useState("");
+  const [commentMentionUserIds, setCommentMentionUserIds] = useState<string[]>(
+    [],
+  );
+  const [replyingCommentId, setReplyingCommentId] = useState("");
+  const [replyDraft, setReplyDraft] = useState("");
+  const [replyMentionUserIds, setReplyMentionUserIds] = useState<string[]>([]);
+  const [replySubmitting, setReplySubmitting] = useState(false);
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [projectDescription, setProjectDescription] = useState("");
@@ -538,6 +614,14 @@ function Dashboard({
       setSubtaskTitle("");
       setSubtaskAssigneeId("");
       setSubtaskError("");
+      setCommentDraft("");
+      setCommentError("");
+      setEditingCommentId("");
+      setEditingCommentBody("");
+      setCommentMentionUserIds([]);
+      setReplyingCommentId("");
+      setReplyDraft("");
+      setReplyMentionUserIds([]);
       return;
     }
     setTaskEditOpen(false);
@@ -545,6 +629,14 @@ function Dashboard({
     setSubtaskTitle("");
     setSubtaskAssigneeId("");
     setSubtaskError("");
+    setCommentDraft("");
+    setCommentError("");
+    setEditingCommentId("");
+    setEditingCommentBody("");
+    setCommentMentionUserIds([]);
+    setReplyingCommentId("");
+    setReplyDraft("");
+    setReplyMentionUserIds([]);
     let current = true;
     setTaskDetail(null);
     setTaskDetailError("");
@@ -638,6 +730,72 @@ function Dashboard({
     onLoadProjectMembers,
     subtaskFormOpen,
     subtaskMembersRetry,
+    taskDetailTarget,
+  ]);
+  useEffect(() => {
+    if (!taskDetailTarget) {
+      setTaskComments([]);
+      setTaskCommentsError("");
+      return;
+    }
+    let current = true;
+    setTaskComments([]);
+    setTaskCommentsError("");
+    setTaskCommentsLoading(true);
+    onLoadTaskComments(taskDetailTarget)
+      .then((comments) => {
+        if (current) setTaskComments(comments);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setTaskComments([]);
+          setTaskCommentsError(
+            cause instanceof Error
+              ? cause.message
+              : "Comments could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setTaskCommentsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadTaskComments, taskCommentRetry, taskDetailTarget]);
+  useEffect(() => {
+    if (!taskDetailTarget || !taskDetail?.canUpdate) {
+      setCommentMembers([]);
+      setCommentMembersError("");
+      return;
+    }
+    let current = true;
+    setCommentMembersLoading(true);
+    setCommentMembersError("");
+    onLoadProjectMembers(taskDetailTarget.project.id)
+      .then((members) => {
+        if (current) setCommentMembers(members);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setCommentMembers([]);
+          setCommentMembersError(
+            cause instanceof Error
+              ? cause.message
+              : "Project members could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setCommentMembersLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    commentMembersRetry,
+    onLoadProjectMembers,
+    taskDetail?.canUpdate,
     taskDetailTarget,
   ]);
   useEffect(() => {
@@ -1078,6 +1236,165 @@ function Dashboard({
     }
   }
 
+  async function reloadTaskComments(task: TaskDetail) {
+    const comments = await onLoadTaskComments({
+      id: task.id,
+      project: task.project,
+    });
+    setTaskComments(comments);
+    return comments;
+  }
+
+  async function submitTaskComment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!taskDetail) return;
+    setCommentSubmitting(true);
+    setCommentError("");
+    try {
+      await onCreateTaskComment(taskDetail, {
+        body: commentDraft.trim(),
+        mentionUserIds: commentMentionUserIds,
+      });
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+      await reloadTaskComments(latest);
+      setCommentDraft("");
+      setCommentMentionUserIds([]);
+      setTaskDetailNotice("Comment added.");
+    } catch (cause) {
+      setCommentError(
+        cause instanceof Error ? cause.message : "Comment could not be added.",
+      );
+    } finally {
+      setCommentSubmitting(false);
+    }
+  }
+
+  async function submitTaskCommentReply(
+    event: FormEvent<HTMLFormElement>,
+    parent: TaskComment,
+  ) {
+    event.preventDefault();
+    if (!taskDetail) return;
+    setReplySubmitting(true);
+    setCommentError("");
+    try {
+      await onCreateTaskComment(taskDetail, {
+        body: replyDraft.trim(),
+        parentId: parent.id,
+        mentionUserIds: replyMentionUserIds,
+      });
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+      await reloadTaskComments(latest);
+      setReplyDraft("");
+      setReplyMentionUserIds([]);
+      setReplyingCommentId("");
+      setTaskDetailNotice("Reply added.");
+    } catch (cause) {
+      setCommentError(
+        cause instanceof Error ? cause.message : "Reply could not be added.",
+      );
+    } finally {
+      setReplySubmitting(false);
+    }
+  }
+
+  async function toggleTaskCommentReaction(
+    comment: TaskComment,
+    emoji: string,
+  ) {
+    if (!taskDetail) return;
+    const existing = comment.reactions.find(
+      (reaction) => reaction.emoji === emoji,
+    );
+    setCommentActionId(comment.id);
+    setCommentError("");
+    try {
+      if (existing?.reactedByMe) {
+        await onRemoveTaskCommentReaction(taskDetail, comment.id, emoji);
+      } else {
+        await onSetTaskCommentReaction(taskDetail, comment.id, emoji);
+      }
+      await reloadTaskComments(taskDetail);
+    } catch (cause) {
+      setCommentError(
+        cause instanceof Error
+          ? cause.message
+          : "Reaction could not be updated.",
+      );
+    } finally {
+      setCommentActionId("");
+    }
+  }
+
+  async function submitTaskCommentEdit(
+    event: FormEvent<HTMLFormElement>,
+    comment: TaskComment,
+  ) {
+    event.preventDefault();
+    if (!taskDetail) return;
+    setCommentActionId(comment.id);
+    setCommentError("");
+    try {
+      await onUpdateTaskComment(
+        taskDetail,
+        comment.id,
+        editingCommentBody.trim(),
+      );
+      await reloadTaskComments(taskDetail);
+      setEditingCommentId("");
+      setEditingCommentBody("");
+    } catch (cause) {
+      setCommentError(
+        cause instanceof Error
+          ? cause.message
+          : "Comment could not be updated.",
+      );
+    } finally {
+      setCommentActionId("");
+    }
+  }
+
+  async function deleteSelectedComment(comment: TaskComment) {
+    if (!taskDetail) return;
+    if (!window.confirm("Delete this comment?")) return;
+    setCommentActionId(comment.id);
+    setCommentError("");
+    try {
+      await onDeleteTaskComment(taskDetail, comment.id);
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+      await reloadTaskComments(latest);
+      if (editingCommentId === comment.id) {
+        setEditingCommentId("");
+        setEditingCommentBody("");
+      }
+      if (replyingCommentId === comment.id) {
+        setReplyingCommentId("");
+        setReplyDraft("");
+        setReplyMentionUserIds([]);
+      }
+    } catch (cause) {
+      setCommentError(
+        cause instanceof Error
+          ? cause.message
+          : "Comment could not be deleted.",
+      );
+    } finally {
+      setCommentActionId("");
+    }
+  }
+
   async function changeTaskStatus(task: TaskUpdateTarget, status: string) {
     try {
       await onUpdateTask(task, status);
@@ -1151,6 +1468,150 @@ function Dashboard({
       }
       return next;
     });
+  }
+
+  function renderCommentReactions(comment: TaskComment) {
+    return (
+      <div aria-label="Comment reactions" className="task-comment-reactions">
+        {commentReactionEmojis.map((emoji) => {
+          const reaction = comment.reactions.find(
+            (candidate) => candidate.emoji === emoji,
+          );
+          const active = Boolean(reaction?.reactedByMe);
+          return (
+            <button
+              aria-label={`${active ? "Remove" : "Add"} ${emoji} reaction to comment by ${comment.author.name}`}
+              aria-pressed={active}
+              className={`task-comment-reaction${active ? " is-active" : ""}`}
+              disabled={
+                !taskDetail?.canUpdate || commentActionId === comment.id
+              }
+              key={emoji}
+              onClick={() => void toggleTaskCommentReaction(comment, emoji)}
+              type="button"
+            >
+              <span aria-hidden="true">{emoji}</span>
+              {reaction && <span>{reaction.count}</span>}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
+
+  function renderCommentEditForm(comment: TaskComment) {
+    return (
+      <form
+        className="task-form task-comment-edit-form"
+        onSubmit={(event) => submitTaskCommentEdit(event, comment)}
+      >
+        <label htmlFor={`edit-comment-${comment.id}`}>Edit comment</label>
+        <textarea
+          id={`edit-comment-${comment.id}`}
+          maxLength={2000}
+          onChange={(event) => setEditingCommentBody(event.target.value)}
+          required
+          rows={3}
+          value={editingCommentBody}
+        />
+        <div className="modal-actions">
+          <button
+            className="button button-secondary"
+            disabled={commentActionId === comment.id}
+            onClick={() => {
+              setEditingCommentId("");
+              setEditingCommentBody("");
+            }}
+            type="button"
+          >
+            Cancel
+          </button>
+          <button
+            className="button button-primary"
+            disabled={commentActionId === comment.id}
+            type="submit"
+          >
+            {commentActionId === comment.id ? "Saving…" : "Save comment"}
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  function renderMentionPicker({
+    id,
+    onAddMember,
+    onRemoveMember,
+    selectedUserIds,
+  }: {
+    id: string;
+    onAddMember: (member: ProjectTaskMember) => void;
+    onRemoveMember: (userId: string) => void;
+    selectedUserIds: string[];
+  }): ReactNode {
+    return (
+      <>
+        <label htmlFor={id}>
+          Mention <span className="optional-label">optional</span>
+        </label>
+        <select
+          disabled={commentMembersLoading}
+          id={id}
+          onChange={(event) => {
+            const member = commentMembers.find(
+              (candidate) => candidate.id === event.target.value,
+            );
+            if (member) onAddMember(member);
+            event.currentTarget.value = "";
+          }}
+        >
+          <option value="">
+            {commentMembersLoading
+              ? "Loading project members…"
+              : "Select a project member"}
+          </option>
+          {commentMembers.map((member) => (
+            <option key={member.id} value={member.id}>
+              {member.name} · {member.accessRole.toLowerCase()}
+            </option>
+          ))}
+        </select>
+        {commentMembersError && (
+          <div className="task-edit-member-error" role="alert">
+            {commentMembersError}
+            <button
+              className="button button-secondary"
+              onClick={() => setCommentMembersRetry((retry) => retry + 1)}
+              type="button"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+        {selectedUserIds.length > 0 && (
+          <div className="comment-mention-chips">
+            {selectedUserIds.map((userId) => {
+              const member = commentMembers.find(
+                (candidate) => candidate.id === userId,
+              );
+              if (!member) return null;
+              return (
+                <span className="comment-mention-chip" key={userId}>
+                  @{member.name}
+                  <button
+                    aria-label={`Remove mention of ${member.name}`}
+                    onClick={() => onRemoveMember(userId)}
+                    type="button"
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+      </>
+    );
   }
 
   return (
@@ -3740,6 +4201,378 @@ function Dashboard({
                       <section className="task-detail-section">
                         <div className="task-detail-section-heading">
                           <div>
+                            <h3>Comments</h3>
+                            <p>
+                              {taskDetail.counts.comments}{" "}
+                              {taskDetail.counts.comments === 1
+                                ? "comment"
+                                : "comments"}
+                            </p>
+                          </div>
+                        </div>
+
+                        {taskDetail.canUpdate && (
+                          <form
+                            className="task-form task-comment-form"
+                            onSubmit={submitTaskComment}
+                          >
+                            <label htmlFor="new-task-comment">
+                              Add a comment
+                            </label>
+                            <textarea
+                              id="new-task-comment"
+                              maxLength={2000}
+                              onChange={(event) =>
+                                setCommentDraft(event.target.value)
+                              }
+                              placeholder="Share an update or ask a question…"
+                              required
+                              rows={3}
+                              value={commentDraft}
+                            />
+                            {renderMentionPicker({
+                              id: "new-task-comment-mention",
+                              selectedUserIds: commentMentionUserIds,
+                              onAddMember: (member) => {
+                                setCommentMentionUserIds((selected) =>
+                                  selected.includes(member.id)
+                                    ? selected
+                                    : [...selected, member.id],
+                                );
+                                setCommentDraft((draft) =>
+                                  draft.includes(`@${member.name}`)
+                                    ? draft
+                                    : `${draft}${draft && !draft.endsWith(" ") ? " " : ""}@${member.name} `,
+                                );
+                              },
+                              onRemoveMember: (userId) =>
+                                setCommentMentionUserIds((selected) =>
+                                  selected.filter((id) => id !== userId),
+                                ),
+                            })}
+                            <div className="modal-actions">
+                              <button
+                                className="button button-primary"
+                                disabled={
+                                  commentSubmitting ||
+                                  Boolean(commentMembersError)
+                                }
+                                type="submit"
+                              >
+                                {commentSubmitting
+                                  ? "Posting…"
+                                  : "Post comment"}
+                              </button>
+                            </div>
+                          </form>
+                        )}
+
+                        {taskCommentsLoading ? (
+                          <p className="task-detail-empty" role="status">
+                            Loading comments…
+                          </p>
+                        ) : taskCommentsError ? (
+                          <div className="task-detail-message" role="alert">
+                            <p>{taskCommentsError}</p>
+                            <button
+                              className="button button-secondary"
+                              onClick={() =>
+                                setTaskCommentRetry((retry) => retry + 1)
+                              }
+                              type="button"
+                            >
+                              Try again
+                            </button>
+                          </div>
+                        ) : taskComments.length ? (
+                          <ul className="task-comments">
+                            {taskComments.map((comment) => (
+                              <li className="task-comment" key={comment.id}>
+                                <span
+                                  aria-hidden="true"
+                                  className="task-comment-avatar"
+                                >
+                                  {initials(comment.author.name)}
+                                </span>
+                                <div className="task-comment-main">
+                                  <div className="task-comment-heading">
+                                    <strong>{comment.author.name}</strong>
+                                    <time dateTime={comment.createdAt}>
+                                      {relativeTime(comment.createdAt)}
+                                    </time>
+                                    {comment.updatedAt !==
+                                      comment.createdAt && <span>Edited</span>}
+                                  </div>
+                                  {editingCommentId === comment.id ? (
+                                    renderCommentEditForm(comment)
+                                  ) : (
+                                    <>
+                                      <p className="task-comment-body">
+                                        {renderCommentBody(
+                                          comment.body,
+                                          comment.mentions,
+                                        )}
+                                      </p>
+                                      {(taskDetail.canUpdate ||
+                                        comment.canEdit ||
+                                        comment.canDelete) && (
+                                        <div className="task-comment-actions">
+                                          {taskDetail.canUpdate && (
+                                            <button
+                                              className="task-comment-action"
+                                              onClick={() => {
+                                                setCommentError("");
+                                                setReplyingCommentId(
+                                                  replyingCommentId ===
+                                                    comment.id
+                                                    ? ""
+                                                    : comment.id,
+                                                );
+                                                setReplyDraft("");
+                                                setReplyMentionUserIds([]);
+                                              }}
+                                              type="button"
+                                            >
+                                              Reply
+                                            </button>
+                                          )}
+                                          {comment.canEdit && (
+                                            <button
+                                              className="task-comment-action"
+                                              onClick={() => {
+                                                setCommentError("");
+                                                setEditingCommentId(comment.id);
+                                                setEditingCommentBody(
+                                                  comment.body,
+                                                );
+                                              }}
+                                              type="button"
+                                            >
+                                              Edit
+                                            </button>
+                                          )}
+                                          {comment.canDelete && (
+                                            <button
+                                              className="task-comment-action is-danger"
+                                              disabled={
+                                                commentActionId === comment.id
+                                              }
+                                              onClick={() =>
+                                                void deleteSelectedComment(
+                                                  comment,
+                                                )
+                                              }
+                                              type="button"
+                                            >
+                                              {commentActionId === comment.id
+                                                ? "Deleting…"
+                                                : "Delete"}
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                      {renderCommentReactions(comment)}
+                                      {comment.replies.length > 0 && (
+                                        <ul className="task-comment-replies">
+                                          {comment.replies.map((reply) => (
+                                            <li
+                                              className="task-comment task-comment-reply"
+                                              key={reply.id}
+                                            >
+                                              <span
+                                                aria-hidden="true"
+                                                className="task-comment-avatar is-reply"
+                                              >
+                                                {initials(reply.author.name)}
+                                              </span>
+                                              <div className="task-comment-main">
+                                                <div className="task-comment-heading">
+                                                  <strong>
+                                                    {reply.author.name}
+                                                  </strong>
+                                                  <time
+                                                    dateTime={reply.createdAt}
+                                                  >
+                                                    {relativeTime(
+                                                      reply.createdAt,
+                                                    )}
+                                                  </time>
+                                                  {reply.updatedAt !==
+                                                    reply.createdAt && (
+                                                    <span>Edited</span>
+                                                  )}
+                                                </div>
+                                                {editingCommentId ===
+                                                reply.id ? (
+                                                  renderCommentEditForm(reply)
+                                                ) : (
+                                                  <>
+                                                    <p className="task-comment-body">
+                                                      {renderCommentBody(
+                                                        reply.body,
+                                                        reply.mentions,
+                                                      )}
+                                                    </p>
+                                                    {(reply.canEdit ||
+                                                      reply.canDelete) && (
+                                                      <div className="task-comment-actions">
+                                                        {reply.canEdit && (
+                                                          <button
+                                                            className="task-comment-action"
+                                                            onClick={() => {
+                                                              setCommentError(
+                                                                "",
+                                                              );
+                                                              setEditingCommentId(
+                                                                reply.id,
+                                                              );
+                                                              setEditingCommentBody(
+                                                                reply.body,
+                                                              );
+                                                            }}
+                                                            type="button"
+                                                          >
+                                                            Edit
+                                                          </button>
+                                                        )}
+                                                        {reply.canDelete && (
+                                                          <button
+                                                            className="task-comment-action is-danger"
+                                                            disabled={
+                                                              commentActionId ===
+                                                              reply.id
+                                                            }
+                                                            onClick={() =>
+                                                              void deleteSelectedComment(
+                                                                reply,
+                                                              )
+                                                            }
+                                                            type="button"
+                                                          >
+                                                            {commentActionId ===
+                                                            reply.id
+                                                              ? "Deleting…"
+                                                              : "Delete"}
+                                                          </button>
+                                                        )}
+                                                      </div>
+                                                    )}
+                                                    {renderCommentReactions(
+                                                      reply,
+                                                    )}
+                                                  </>
+                                                )}
+                                              </div>
+                                            </li>
+                                          ))}
+                                        </ul>
+                                      )}
+                                      {replyingCommentId === comment.id &&
+                                        taskDetail.canUpdate && (
+                                          <form
+                                            className="task-form task-comment-reply-form"
+                                            onSubmit={(event) =>
+                                              submitTaskCommentReply(
+                                                event,
+                                                comment,
+                                              )
+                                            }
+                                          >
+                                            <label
+                                              htmlFor={`reply-comment-${comment.id}`}
+                                            >
+                                              Reply to {comment.author.name}
+                                            </label>
+                                            <textarea
+                                              id={`reply-comment-${comment.id}`}
+                                              maxLength={2000}
+                                              onChange={(event) =>
+                                                setReplyDraft(
+                                                  event.target.value,
+                                                )
+                                              }
+                                              placeholder="Write a reply…"
+                                              required
+                                              rows={3}
+                                              value={replyDraft}
+                                            />
+                                            {renderMentionPicker({
+                                              id: `reply-comment-mention-${comment.id}`,
+                                              selectedUserIds:
+                                                replyMentionUserIds,
+                                              onAddMember: (member) => {
+                                                setReplyMentionUserIds(
+                                                  (selected) =>
+                                                    selected.includes(member.id)
+                                                      ? selected
+                                                      : [
+                                                          ...selected,
+                                                          member.id,
+                                                        ],
+                                                );
+                                                setReplyDraft((draft) =>
+                                                  draft.includes(
+                                                    `@${member.name}`,
+                                                  )
+                                                    ? draft
+                                                    : `${draft}${draft && !draft.endsWith(" ") ? " " : ""}@${member.name} `,
+                                                );
+                                              },
+                                              onRemoveMember: (userId) =>
+                                                setReplyMentionUserIds(
+                                                  (selected) =>
+                                                    selected.filter(
+                                                      (id) => id !== userId,
+                                                    ),
+                                                ),
+                                            })}
+                                            <div className="modal-actions">
+                                              <button
+                                                className="button button-secondary"
+                                                disabled={replySubmitting}
+                                                onClick={() => {
+                                                  setReplyingCommentId("");
+                                                  setReplyDraft("");
+                                                  setReplyMentionUserIds([]);
+                                                }}
+                                                type="button"
+                                              >
+                                                Cancel
+                                              </button>
+                                              <button
+                                                className="button button-primary"
+                                                disabled={
+                                                  replySubmitting ||
+                                                  Boolean(commentMembersError)
+                                                }
+                                                type="submit"
+                                              >
+                                                {replySubmitting
+                                                  ? "Posting…"
+                                                  : "Post reply"}
+                                              </button>
+                                            </div>
+                                          </form>
+                                        )}
+                                    </>
+                                  )}
+                                </div>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="task-detail-empty">No comments yet.</p>
+                        )}
+                        {commentError && (
+                          <p className="form-error" role="alert">
+                            {commentError}
+                          </p>
+                        )}
+                      </section>
+
+                      <section className="task-detail-section">
+                        <div className="task-detail-section-heading">
+                          <div>
                             <h3>Recent activity</h3>
                             <p>Latest task changes and events</p>
                           </div>
@@ -4370,6 +5203,97 @@ export default function Home() {
     if (view === "calendar") await loadCalendarTasks(token, organizationId);
   }
 
+  const handleLoadTaskComments = useCallback(
+    async (task: TaskDetailTarget) => {
+      const response = await api.taskComments(
+        token,
+        organizationId,
+        task.project.id,
+        task.id,
+      );
+      return response.comments;
+    },
+    [organizationId, token],
+  );
+
+  async function refreshTaskViews(projectId: string) {
+    await loadDashboard(token, organizationId);
+    if (view === "tasks") await loadMyTasks(token, organizationId);
+    if (view === "board" || view === "list")
+      await loadBoardTasks(token, organizationId, projectId);
+    if (view === "calendar") await loadCalendarTasks(token, organizationId);
+  }
+
+  async function handleCreateTaskComment(
+    task: TaskDetail,
+    data: CreateTaskCommentInput,
+  ) {
+    await api.createTaskComment(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      data,
+    );
+    await refreshTaskViews(task.project.id);
+  }
+
+  async function handleSetTaskCommentReaction(
+    task: TaskDetail,
+    commentId: string,
+    emoji: string,
+  ) {
+    await api.setTaskCommentReaction(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      commentId,
+      emoji,
+    );
+  }
+
+  async function handleRemoveTaskCommentReaction(
+    task: TaskDetail,
+    commentId: string,
+    emoji: string,
+  ) {
+    await api.removeTaskCommentReaction(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      commentId,
+      emoji,
+    );
+  }
+
+  async function handleUpdateTaskComment(
+    task: TaskDetail,
+    commentId: string,
+    body: string,
+  ) {
+    await api.updateTaskComment(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      commentId,
+      body,
+    );
+  }
+
+  async function handleDeleteTaskComment(task: TaskDetail, commentId: string) {
+    await api.deleteTaskComment(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      commentId,
+    );
+    await refreshTaskViews(task.project.id);
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -4538,6 +5462,12 @@ export default function Home() {
         onUpdateTaskDetails={handleUpdateTaskDetails}
         onCreateSubtask={handleCreateSubtask}
         onUpdateSubtaskStatus={handleUpdateSubtaskStatus}
+        onLoadTaskComments={handleLoadTaskComments}
+        onCreateTaskComment={handleCreateTaskComment}
+        onUpdateTaskComment={handleUpdateTaskComment}
+        onDeleteTaskComment={handleDeleteTaskComment}
+        onSetTaskCommentReaction={handleSetTaskCommentReaction}
+        onRemoveTaskCommentReaction={handleRemoveTaskCommentReaction}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}
