@@ -36,6 +36,8 @@ import {
   type TaskDetail,
   type TaskEditInput,
   type TaskSubtask,
+  type TeamInput,
+  type TeamRecord,
 } from "../lib/api";
 
 type Screen = "checking" | "login" | "dashboard" | "invite";
@@ -47,7 +49,8 @@ type WorkspaceView =
   | "list"
   | "calendar"
   | "milestones"
-  | "members";
+  | "members"
+  | "teams";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -610,6 +613,7 @@ function Dashboard({
   onOpenCalendar,
   onOpenMilestones,
   onOpenMembers,
+  onOpenTeams,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -646,6 +650,12 @@ function Dashboard({
   onCreateOrganizationInvitation,
   onResendOrganizationInvitation,
   onRevokeOrganizationInvitation,
+  onLoadTeams,
+  onCreateTeam,
+  onUpdateTeam,
+  onDeleteTeam,
+  onAddTeamMember,
+  onRemoveTeamMember,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -673,6 +683,7 @@ function Dashboard({
   onOpenCalendar: () => Promise<void>;
   onOpenMilestones: () => Promise<void>;
   onOpenMembers: () => Promise<void>;
+  onOpenTeams: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -780,6 +791,21 @@ function Dashboard({
     invitationId: string,
   ) => Promise<{ token: string; acceptancePath: string }>;
   onRevokeOrganizationInvitation: (invitationId: string) => Promise<void>;
+  onLoadTeams: () => Promise<{
+    teams: TeamRecord[];
+    eligibleMembers: {
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+    }[];
+    canManage: boolean;
+  }>;
+  onCreateTeam: (data: TeamInput) => Promise<void>;
+  onUpdateTeam: (team: TeamRecord, data: TeamInput) => Promise<void>;
+  onDeleteTeam: (team: TeamRecord) => Promise<void>;
+  onAddTeamMember: (teamId: string, userId: string) => Promise<void>;
+  onRemoveTeamMember: (teamId: string, userId: string) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -927,6 +953,27 @@ function Dashboard({
   const [lastInviteLink, setLastInviteLink] = useState("");
   const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
   const [organizationActionId, setOrganizationActionId] = useState("");
+  const [teams, setTeams] = useState<TeamRecord[]>([]);
+  const [eligibleTeamMembers, setEligibleTeamMembers] = useState<
+    { id: string; name: string; email: string; role: string }[]
+  >([]);
+  const [teamsCanManage, setTeamsCanManage] = useState(false);
+  const [teamsLoading, setTeamsLoading] = useState(false);
+  const [teamsError, setTeamsError] = useState("");
+  const [teamsRetry, setTeamsRetry] = useState(0);
+  const [selectedTeamId, setSelectedTeamId] = useState("");
+  const [showTeamForm, setShowTeamForm] = useState(false);
+  const [editingTeam, setEditingTeam] = useState<TeamRecord | null>(null);
+  const [teamName, setTeamName] = useState("");
+  const [teamDescription, setTeamDescription] = useState("");
+  const [teamLeadUserId, setTeamLeadUserId] = useState("");
+  const [teamMemberUserIds, setTeamMemberUserIds] = useState<string[]>([]);
+  const [teamSubmitting, setTeamSubmitting] = useState(false);
+  const [teamError, setTeamError] = useState("");
+  const [teamNotice, setTeamNotice] = useState("");
+  const [deletingTeamId, setDeletingTeamId] = useState("");
+  const [teamActionUserId, setTeamActionUserId] = useState("");
+  const [addTeamMemberUserId, setAddTeamMemberUserId] = useState("");
   const [projectStatusFilter, setProjectStatusFilter] = useState("ALL");
   const [taskListFilter, setTaskListFilter] = useState("ALL");
   const [boardPriorityFilter, setBoardPriorityFilter] = useState("ALL");
@@ -1344,11 +1391,71 @@ function Dashboard({
   }, [onLoadOrganizationDirectory, organizationRetry, view]);
 
   useEffect(() => {
+    if (view !== "teams") {
+      setTeams([]);
+      setEligibleTeamMembers([]);
+      setTeamsCanManage(false);
+      setTeamsError("");
+      return;
+    }
+    let current = true;
+    setTeams([]);
+    setEligibleTeamMembers([]);
+    setTeamsCanManage(false);
+    setTeamsError("");
+    setTeamNotice("");
+    setTeamsLoading(true);
+    onLoadTeams()
+      .then((response) => {
+        if (current) {
+          setTeams(response.teams);
+          setEligibleTeamMembers(response.eligibleMembers);
+          setTeamsCanManage(response.canManage);
+          setSelectedTeamId((selected) =>
+            response.teams.some((team) => team.id === selected)
+              ? selected
+              : (response.teams[0]?.id ?? ""),
+          );
+        }
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setTeams([]);
+          setEligibleTeamMembers([]);
+          setTeamsCanManage(false);
+          setTeamsError(
+            cause instanceof Error
+              ? cause.message
+              : "Teams could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setTeamsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadTeams, teamsRetry, view]);
+
+  useEffect(() => {
     setTaskDetailNotice("");
   }, [taskDetailTarget?.id]);
   const role =
     organizations.find((organization) => organization.id === organizationId)
       ?.role ?? "TEAM_MEMBER";
+  const selectedTeam =
+    teams.find((team) => team.id === selectedTeamId) ?? teams[0] ?? null;
+  const teamLeadOptions = (() => {
+    const byId = new Map<string, { id: string; name: string; email: string }>();
+    for (const member of eligibleTeamMembers) byId.set(member.id, member);
+    for (const team of teams) {
+      for (const membership of team.members)
+        byId.set(membership.userId, membership.user);
+      if (team.lead) byId.set(team.lead.id, team.lead);
+    }
+    return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+  })();
   const today = new Intl.DateTimeFormat(undefined, {
     weekday: "long",
     month: "long",
@@ -1911,6 +2018,143 @@ function Dashboard({
       );
     } finally {
       setOrganizationActionId("");
+    }
+  }
+
+  async function reloadTeams() {
+    const response = await onLoadTeams();
+    setTeams(response.teams);
+    setEligibleTeamMembers(response.eligibleMembers);
+    setTeamsCanManage(response.canManage);
+    setSelectedTeamId((selected) =>
+      response.teams.some((team) => team.id === selected)
+        ? selected
+        : (response.teams[0]?.id ?? ""),
+    );
+    return response;
+  }
+
+  function resetTeamForm() {
+    setEditingTeam(null);
+    setTeamName("");
+    setTeamDescription("");
+    setTeamLeadUserId("");
+    setTeamMemberUserIds([]);
+    setTeamError("");
+  }
+
+  function openNewTeam() {
+    resetTeamForm();
+    setTeamNotice("");
+    setShowTeamForm(true);
+  }
+
+  function openEditTeam(team: TeamRecord) {
+    setEditingTeam(team);
+    setTeamName(team.name);
+    setTeamDescription(team.description ?? "");
+    setTeamLeadUserId(team.leadUserId ?? "");
+    setTeamMemberUserIds(team.members.map(({ userId }) => userId));
+    setTeamError("");
+    setTeamNotice("");
+    setShowTeamForm(true);
+  }
+
+  async function submitTeam(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setTeamSubmitting(true);
+    setTeamError("");
+    const data: TeamInput = {
+      name: teamName.trim(),
+      description: teamDescription.trim() || null,
+      leadUserId: teamLeadUserId || null,
+      memberUserIds: editingTeam ? undefined : teamMemberUserIds,
+    };
+    try {
+      if (editingTeam) await onUpdateTeam(editingTeam, data);
+      else await onCreateTeam(data);
+      const response = await reloadTeams();
+      if (!editingTeam) {
+        const created = response.teams.find(
+          (team) => team.name.toLowerCase() === data.name.toLowerCase(),
+        );
+        if (created) setSelectedTeamId(created.id);
+      }
+      resetTeamForm();
+      setShowTeamForm(false);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await reloadTeams().catch(() => undefined);
+        resetTeamForm();
+        setShowTeamForm(false);
+        setTeamNotice(
+          "This team changed elsewhere. The latest version has been loaded; your draft was not saved.",
+        );
+      } else {
+        setTeamError(
+          cause instanceof Error ? cause.message : "Team could not be saved.",
+        );
+      }
+    } finally {
+      setTeamSubmitting(false);
+    }
+  }
+
+  async function deleteSelectedTeam(team: TeamRecord) {
+    if (!window.confirm(`Delete the ${team.name} team?`)) return;
+    setDeletingTeamId(team.id);
+    setTeamNotice("");
+    try {
+      await onDeleteTeam(team);
+      await reloadTeams();
+    } catch (cause) {
+      setTeamNotice(
+        cause instanceof Error ? cause.message : "Team could not be deleted.",
+      );
+    } finally {
+      setDeletingTeamId("");
+    }
+  }
+
+  async function addSelectedTeamMember() {
+    if (!selectedTeam || !addTeamMemberUserId) return;
+    setTeamActionUserId(addTeamMemberUserId);
+    setTeamError("");
+    setTeamNotice("");
+    try {
+      await onAddTeamMember(selectedTeam.id, addTeamMemberUserId);
+      await reloadTeams();
+      setAddTeamMemberUserId("");
+      setTeamNotice("Team member added.");
+    } catch (cause) {
+      setTeamError(
+        cause instanceof Error
+          ? cause.message
+          : "Team member could not be added.",
+      );
+    } finally {
+      setTeamActionUserId("");
+    }
+  }
+
+  async function removeSelectedTeamMember(userId: string, name: string) {
+    if (!selectedTeam) return;
+    if (!window.confirm(`Remove ${name} from this team?`)) return;
+    setTeamActionUserId(userId);
+    setTeamError("");
+    setTeamNotice("");
+    try {
+      await onRemoveTeamMember(selectedTeam.id, userId);
+      await reloadTeams();
+      setTeamNotice("Team member removed.");
+    } catch (cause) {
+      setTeamError(
+        cause instanceof Error
+          ? cause.message
+          : "Team member could not be removed.",
+      );
+    } finally {
+      setTeamActionUserId("");
     }
   }
 
@@ -2725,7 +2969,10 @@ function Dashboard({
           </div>
           <div className="nav-group">
             <span className="nav-label">People</span>
-            <NavButton disabled>
+            <NavButton
+              active={view === "teams"}
+              onClick={() => void onOpenTeams()}
+            >
               <span className="nav-icon">♙</span>Teams
             </NavButton>
             <NavButton
@@ -2832,23 +3079,27 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "members"
-                    ? "MEMBERSHIP"
-                    : view === "milestones"
-                      ? "MILESTONE TIMELINE"
-                      : view === "calendar"
-                        ? "TASK CALENDAR"
-                        : view === "board"
-                          ? "TASK BOARD"
-                          : view === "list"
-                            ? "TASK LIST"
-                            : view === "tasks"
-                              ? "MY WORK"
-                              : "OVERVIEW"}
+                  : view === "teams"
+                    ? "TEAMS"
+                    : view === "members"
+                      ? "MEMBERSHIP"
+                      : view === "milestones"
+                        ? "MILESTONE TIMELINE"
+                        : view === "calendar"
+                          ? "TASK CALENDAR"
+                          : view === "board"
+                            ? "TASK BOARD"
+                            : view === "list"
+                              ? "TASK LIST"
+                              : view === "tasks"
+                                ? "MY WORK"
+                                : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "teams" ? (
+                  "Teams"
                 ) : view === "members" ? (
                   "Organization members"
                 ) : view === "milestones" ? (
@@ -2870,19 +3121,21 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "members"
-                    ? "Manage organization access, roles, member status, and invitations."
-                    : view === "milestones"
-                      ? "Track delivery milestones, owners, dates and linked task progress."
-                      : view === "calendar"
-                        ? "See upcoming work and reschedule tasks on the calendar."
-                        : view === "board"
-                          ? "Plan and move project work through each stage."
-                          : view === "list"
-                            ? "Sort, filter, and update tasks across your project."
-                            : view === "tasks"
-                              ? "Your assigned work, due dates and current priorities."
-                              : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "teams"
+                    ? "Group people into delivery teams with leads and membership."
+                    : view === "members"
+                      ? "Manage organization access, roles, member status, and invitations."
+                      : view === "milestones"
+                        ? "Track delivery milestones, owners, dates and linked task progress."
+                        : view === "calendar"
+                          ? "See upcoming work and reschedule tasks on the calendar."
+                          : view === "board"
+                            ? "Plan and move project work through each stage."
+                            : view === "list"
+                              ? "Sort, filter, and update tasks across your project."
+                              : view === "tasks"
+                                ? "Your assigned work, due dates and current priorities."
+                                : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -2894,6 +3147,19 @@ function Dashboard({
                     type="button"
                   >
                     <span aria-hidden="true">＋</span> New project
+                  </button>
+                )}
+              </div>
+            ) : view === "teams" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">{teams.length} teams</span>
+                {teamsCanManage && (
+                  <button
+                    className="button button-primary"
+                    onClick={openNewTeam}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> New team
                   </button>
                 )}
               </div>
@@ -3346,6 +3612,300 @@ function Dashboard({
                         : "No tasks yet"
                     }
                     detail="Create a task from one of your accessible projects to get started."
+                  />
+                )}
+              </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "teams" ? (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="Team summary"
+              >
+                <PortfolioStat
+                  label="Teams"
+                  count={teams.length}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Team assignments"
+                  count={teams.reduce(
+                    (total, team) => total + team.counts.members,
+                    0,
+                  )}
+                  tone="blue"
+                />
+                <PortfolioStat
+                  label="With a lead"
+                  count={teams.filter((team) => team.lead).length}
+                  tone="green"
+                />
+                <PortfolioStat
+                  label="Unique members"
+                  count={
+                    new Set(
+                      teams.flatMap((team) =>
+                        team.members.map(({ userId }) => userId),
+                      ),
+                    ).size
+                  }
+                  tone="amber"
+                />
+              </section>
+
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Teams</h2>
+                    <p>
+                      Delivery teams, leads, and membership for this
+                      organization.
+                    </p>
+                  </div>
+                  <span className="panel-kicker">{teams.length} shown</span>
+                </div>
+
+                {teamNotice && (
+                  <p className="task-detail-notice" role="status">
+                    {teamNotice}
+                  </p>
+                )}
+                {teamError && (
+                  <p className="form-error" role="alert">
+                    {teamError}
+                  </p>
+                )}
+
+                {teamsLoading ? (
+                  <div className="task-detail-message" role="status">
+                    Loading teams…
+                  </div>
+                ) : teamsError ? (
+                  <div className="task-detail-message" role="alert">
+                    <p>{teamsError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setTeamsRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : teams.length ? (
+                  <div className="team-layout">
+                    <div className="team-list" aria-label="Teams">
+                      {teams.map((team) => (
+                        <button
+                          className={`team-list-item${selectedTeam?.id === team.id ? " is-selected" : ""}`}
+                          key={team.id}
+                          onClick={() => {
+                            setSelectedTeamId(team.id);
+                            setAddTeamMemberUserId("");
+                          }}
+                          type="button"
+                        >
+                          <span
+                            className="team-list-initials"
+                            aria-hidden="true"
+                          >
+                            {initials(team.name)}
+                          </span>
+                          <span>
+                            <strong>{team.name}</strong>
+                            <small>
+                              {team.lead ? `Lead ${team.lead.name}` : "No lead"}{" "}
+                              · {team.counts.members} members
+                            </small>
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+
+                    {selectedTeam && (
+                      <section
+                        aria-label={`${selectedTeam.name} details`}
+                        className="team-detail"
+                      >
+                        <div className="team-detail-heading">
+                          <div>
+                            <h3>{selectedTeam.name}</h3>
+                            <p>
+                              {selectedTeam.description ||
+                                "No description provided."}
+                            </p>
+                          </div>
+                          {teamsCanManage && (
+                            <div className="project-row-actions">
+                              <button
+                                className="button button-secondary project-action-button"
+                                onClick={() => openEditTeam(selectedTeam)}
+                                type="button"
+                              >
+                                Edit team
+                              </button>
+                              <button
+                                className="button button-secondary project-action-button is-danger"
+                                disabled={deletingTeamId === selectedTeam.id}
+                                onClick={() =>
+                                  void deleteSelectedTeam(selectedTeam)
+                                }
+                                type="button"
+                              >
+                                {deletingTeamId === selectedTeam.id
+                                  ? "Deleting…"
+                                  : "Delete"}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="milestone-meta">
+                          <span>
+                            Lead{" "}
+                            <strong>
+                              {selectedTeam.lead?.name ?? "Unassigned"}
+                            </strong>
+                          </span>
+                          <span>
+                            Members{" "}
+                            <strong>{selectedTeam.counts.members}</strong>
+                          </span>
+                          <span>
+                            Created{" "}
+                            <strong>{dateLabel(selectedTeam.createdAt)}</strong>
+                          </span>
+                          <span>
+                            Updated{" "}
+                            <strong>
+                              {relativeTime(selectedTeam.updatedAt)}
+                            </strong>
+                          </span>
+                        </div>
+
+                        {teamsCanManage &&
+                          eligibleTeamMembers.filter(
+                            (member) =>
+                              !selectedTeam.members.some(
+                                (membership) => membership.userId === member.id,
+                              ),
+                          ).length > 0 && (
+                            <div className="team-add-member">
+                              <label htmlFor="add-team-member-user">
+                                Add organization member
+                              </label>
+                              <div className="team-add-member-row">
+                                <select
+                                  id="add-team-member-user"
+                                  onChange={(event) =>
+                                    setAddTeamMemberUserId(event.target.value)
+                                  }
+                                  value={addTeamMemberUserId}
+                                >
+                                  <option value="">Select a member</option>
+                                  {eligibleTeamMembers
+                                    .filter(
+                                      (member) =>
+                                        !selectedTeam.members.some(
+                                          (membership) =>
+                                            membership.userId === member.id,
+                                        ),
+                                    )
+                                    .map((member) => (
+                                      <option key={member.id} value={member.id}>
+                                        {member.name} ·{" "}
+                                        {displayRole(member.role)}
+                                      </option>
+                                    ))}
+                                </select>
+                                <button
+                                  className="button button-primary"
+                                  disabled={
+                                    !addTeamMemberUserId ||
+                                    Boolean(teamActionUserId)
+                                  }
+                                  onClick={() => void addSelectedTeamMember()}
+                                  type="button"
+                                >
+                                  Add member
+                                </button>
+                              </div>
+                            </div>
+                          )}
+
+                        <ul className="project-members-list team-members-list">
+                          {selectedTeam.members.map((membership) => (
+                            <li
+                              className="project-member-row team-member-row"
+                              key={membership.userId}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="task-comment-avatar"
+                              >
+                                {initials(membership.user.name)}
+                              </span>
+                              <div className="project-member-main">
+                                <strong>
+                                  {membership.user.name}
+                                  {selectedTeam.leadUserId ===
+                                    membership.userId && (
+                                    <span className="project-member-you">
+                                      Lead
+                                    </span>
+                                  )}
+                                </strong>
+                                <small>
+                                  {membership.user.email} · joined{" "}
+                                  {relativeTime(membership.joinedAt)}
+                                </small>
+                              </div>
+                              {teamsCanManage && (
+                                <button
+                                  className="button button-secondary project-action-button is-danger"
+                                  disabled={
+                                    teamActionUserId === membership.userId
+                                  }
+                                  onClick={() =>
+                                    void removeSelectedTeamMember(
+                                      membership.userId,
+                                      membership.user.name,
+                                    )
+                                  }
+                                  type="button"
+                                >
+                                  {teamActionUserId === membership.userId
+                                    ? "Removing…"
+                                    : "Remove"}
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                        {selectedTeam.members.length === 0 && (
+                          <p className="task-detail-empty">
+                            No members have been added to this team.
+                          </p>
+                        )}
+                      </section>
+                    )}
+                  </div>
+                ) : (
+                  <EmptyState
+                    title="No teams yet"
+                    detail={
+                      teamsCanManage
+                        ? "Create a team to group people for delivery work."
+                        : "Teams in this organization will appear here."
+                    }
                   />
                 )}
               </section>
@@ -5703,6 +6263,153 @@ function Dashboard({
         </div>
       )}
 
+      {showTeamForm && (
+        <div className="modal-backdrop">
+          <section
+            aria-labelledby="team-form-heading"
+            aria-modal="true"
+            className="task-modal create-task-modal"
+            role="dialog"
+          >
+            <div className="modal-heading">
+              <div>
+                <span className="login-eyebrow">TEAMS</span>
+                <h2 id="team-form-heading">
+                  {editingTeam ? "Edit team" : "Create team"}
+                </h2>
+                <p>Group organization members for collaborative work.</p>
+              </div>
+              <button
+                aria-label="Close team form"
+                className="modal-close"
+                onClick={() => {
+                  setShowTeamForm(false);
+                  resetTeamForm();
+                }}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <form className="task-form" onSubmit={submitTeam}>
+              <label htmlFor="team-name">Team name</label>
+              <input
+                id="team-name"
+                maxLength={120}
+                onChange={(event) => setTeamName(event.target.value)}
+                placeholder="e.g. Delivery"
+                required
+                value={teamName}
+              />
+
+              <label htmlFor="team-description">
+                Description <span className="optional-label">optional</span>
+              </label>
+              <textarea
+                id="team-description"
+                maxLength={2000}
+                onChange={(event) => setTeamDescription(event.target.value)}
+                rows={3}
+                value={teamDescription}
+              />
+
+              <label htmlFor="team-lead">
+                Team lead <span className="optional-label">optional</span>
+              </label>
+              <select
+                id="team-lead"
+                onChange={(event) => setTeamLeadUserId(event.target.value)}
+                value={teamLeadUserId}
+              >
+                <option value="">No lead</option>
+                {teamLeadOptions.map((member) => (
+                  <option key={member.id} value={member.id}>
+                    {member.name} · {member.email}
+                  </option>
+                ))}
+              </select>
+
+              {!editingTeam && (
+                <>
+                  <span className="team-member-picker-label">
+                    Initial members{" "}
+                    <span className="optional-label">optional</span>
+                  </span>
+                  {eligibleTeamMembers.length ? (
+                    <div className="team-member-picker">
+                      {eligibleTeamMembers.map((member) => (
+                        <label
+                          className="team-member-option"
+                          htmlFor={`team-member-${member.id}`}
+                          key={member.id}
+                        >
+                          <input
+                            aria-label={`Select ${member.name} as a team member`}
+                            checked={teamMemberUserIds.includes(member.id)}
+                            id={`team-member-${member.id}`}
+                            onChange={(event) =>
+                              setTeamMemberUserIds((selected) =>
+                                event.target.checked
+                                  ? [...selected, member.id]
+                                  : selected.filter((id) => id !== member.id),
+                              )
+                            }
+                            type="checkbox"
+                          />
+                          <span>
+                            <strong>{member.name}</strong>
+                            <small>
+                              {member.email} · {displayRole(member.role)}
+                            </small>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="form-note">
+                      No eligible organization members are available.
+                    </p>
+                  )}
+                  <p className="form-note">
+                    The selected lead is added to the team automatically.
+                  </p>
+                </>
+              )}
+
+              {teamError && (
+                <p className="form-error" role="alert">
+                  {teamError}
+                </p>
+              )}
+              <div className="modal-actions">
+                <button
+                  className="button button-secondary"
+                  disabled={teamSubmitting}
+                  onClick={() => {
+                    setShowTeamForm(false);
+                    resetTeamForm();
+                  }}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  disabled={teamSubmitting}
+                  type="submit"
+                >
+                  {teamSubmitting
+                    ? "Saving…"
+                    : editingTeam
+                      ? "Save team"
+                      : "Create team"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {showMilestoneForm && (
         <div className="modal-backdrop">
           <section
@@ -7864,6 +8571,34 @@ export default function Home() {
     setView("members");
   }
 
+  const handleLoadTeams = useCallback(async () => {
+    return api.teams(token, organizationId);
+  }, [organizationId, token]);
+
+  async function handleCreateTeam(data: TeamInput) {
+    await api.createTeam(token, organizationId, data);
+  }
+
+  async function handleUpdateTeam(team: TeamRecord, data: TeamInput) {
+    await api.updateTeam(token, organizationId, team.id, data, team.version);
+  }
+
+  async function handleDeleteTeam(team: TeamRecord) {
+    await api.deleteTeam(token, organizationId, team.id);
+  }
+
+  async function handleAddTeamMember(teamId: string, userId: string) {
+    await api.addTeamMember(token, organizationId, teamId, userId);
+  }
+
+  async function handleRemoveTeamMember(teamId: string, userId: string) {
+    await api.removeTeamMember(token, organizationId, teamId, userId);
+  }
+
+  async function handleOpenTeams() {
+    setView("teams");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -8034,6 +8769,7 @@ export default function Home() {
         onOpenCalendar={handleOpenCalendar}
         onOpenMilestones={handleOpenMilestones}
         onOpenMembers={handleOpenMembers}
+        onOpenTeams={handleOpenTeams}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -8068,6 +8804,12 @@ export default function Home() {
         onCreateOrganizationInvitation={handleCreateOrganizationInvitation}
         onResendOrganizationInvitation={handleResendOrganizationInvitation}
         onRevokeOrganizationInvitation={handleRevokeOrganizationInvitation}
+        onLoadTeams={handleLoadTeams}
+        onCreateTeam={handleCreateTeam}
+        onUpdateTeam={handleUpdateTeam}
+        onDeleteTeam={handleDeleteTeam}
+        onAddTeamMember={handleAddTeamMember}
+        onRemoveTeamMember={handleRemoveTeamMember}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

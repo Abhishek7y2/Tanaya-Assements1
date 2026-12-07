@@ -51,6 +51,30 @@ export interface InvitationPreview {
   expiresAt: string;
 }
 
+export interface TeamRecord {
+  id: string;
+  name: string;
+  description: string | null;
+  leadUserId: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  lead: { id: string; name: string; email: string } | null;
+  members: {
+    userId: string;
+    joinedAt: string;
+    user: { id: string; name: string; email: string };
+  }[];
+  counts: { members: number };
+}
+
+export interface TeamInput {
+  name: string;
+  description?: string | null;
+  leadUserId?: string | null;
+  memberUserIds?: string[];
+}
+
 export interface DashboardData {
   organization: { id: string; name: string };
   summary: {
@@ -477,6 +501,66 @@ export const api = {
       token,
       method: "DELETE",
     });
+  },
+  teams(token: string, organizationId: string) {
+    return request<{
+      teams: TeamRecord[];
+      eligibleMembers: EligibleProjectMember[];
+      canManage: boolean;
+    }>(`/organizations/${organizationId}/teams`, { token });
+  },
+  team(token: string, organizationId: string, teamId: string) {
+    return request<{
+      team: TeamRecord;
+      eligibleMembers: EligibleProjectMember[];
+      canManage: boolean;
+    }>(`/organizations/${organizationId}/teams/${teamId}`, { token });
+  },
+  createTeam(token: string, organizationId: string, data: TeamInput) {
+    return request<{ team: TeamRecord }>(
+      `/organizations/${organizationId}/teams`,
+      { token, method: "POST", body: data },
+    );
+  },
+  updateTeam(
+    token: string,
+    organizationId: string,
+    teamId: string,
+    data: TeamInput,
+    expectedVersion: number,
+  ) {
+    return request<{ team: TeamRecord }>(
+      `/organizations/${organizationId}/teams/${teamId}`,
+      { token, method: "PATCH", body: { ...data, expectedVersion } },
+    );
+  },
+  deleteTeam(token: string, organizationId: string, teamId: string) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/teams/${teamId}`,
+      { token, method: "DELETE" },
+    );
+  },
+  addTeamMember(
+    token: string,
+    organizationId: string,
+    teamId: string,
+    userId: string,
+  ) {
+    return request<{ team: TeamRecord }>(
+      `/organizations/${organizationId}/teams/${teamId}/members`,
+      { token, method: "POST", body: { userId } },
+    );
+  },
+  removeTeamMember(
+    token: string,
+    organizationId: string,
+    teamId: string,
+    userId: string,
+  ) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/teams/${teamId}/members/${userId}`,
+      { token, method: "DELETE" },
+    );
   },
   dashboard(token: string, organizationId: string) {
     return request<DashboardData>(

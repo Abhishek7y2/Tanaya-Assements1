@@ -20,6 +20,13 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `POST /api/v1/organizations/:organizationId/invitations` — create a 7-day invitation; the one-time token is returned only in this response (email delivery is not connected yet).
 - `POST /api/v1/organizations/:organizationId/invitations/:invitationId/resend` — rotate and resend a pending/expired invitation.
 - `DELETE /api/v1/organizations/:organizationId/invitations/:invitationId` — revoke a pending invitation.
+- `GET /api/v1/organizations/:organizationId/teams` — list teams with leads/members for active organization members; managers also receive eligible members.
+- `GET /api/v1/organizations/:organizationId/teams/:teamId` — read one team and eligible members for team administration.
+- `POST /api/v1/organizations/:organizationId/teams` — create a team with optional lead/members (owner/project manager; lead is added automatically).
+- `PATCH /api/v1/organizations/:organizationId/teams/:teamId` — edit team name/description/lead with `expectedVersion`; stale edits return `409 VERSION_CONFLICT`.
+- `DELETE /api/v1/organizations/:organizationId/teams/:teamId` — delete a team and its memberships.
+- `POST /api/v1/organizations/:organizationId/teams/:teamId/members` — add an active organization member to a team.
+- `DELETE /api/v1/organizations/:organizationId/teams/:teamId/members/:userId` — remove a team member; removing the lead clears the lead.
 - `GET /api/v1/organizations/:organizationId/projects` — project portfolio with owner, timeline and task progress; team members only receive projects they belong to.
 - `GET /api/v1/organizations/:organizationId/dashboard` — access-scoped dashboard KPIs, project progress, task distribution and recent activity.
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.

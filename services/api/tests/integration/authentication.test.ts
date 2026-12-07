@@ -1820,6 +1820,159 @@ describe("authentication and organization authorization", () => {
         expect.objectContaining({ id: orgA.id, role: "TEAM_MEMBER" }),
       );
 
+      const emptyTeamsForMember = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/teams`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(emptyTeamsForMember.status).toBe(200);
+      expect(emptyTeamsForMember.body.data).toMatchObject({
+        teams: [],
+        canManage: false,
+      });
+
+      const memberCreateTeamDenied = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/teams`)
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ name: "Member team" });
+      expect(memberCreateTeamDenied.status).toBe(403);
+
+      const teamCreated = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/teams`)
+        .set("authorization", `Bearer ${pmAccessToken}`)
+        .send({
+          name: "Delivery",
+          description: "Delivery team",
+          leadUserId: pmUser.id,
+          memberUserIds: [member.id],
+        });
+      expect(teamCreated.status).toBe(201);
+      const teamId = teamCreated.body.data.team.id as string;
+      expect(teamCreated.body.data.team).toMatchObject({
+        name: "Delivery",
+        description: "Delivery team",
+        leadUserId: pmUser.id,
+        version: 1,
+        lead: { id: pmUser.id, name: "Test Manager" },
+        counts: { members: 2 },
+      });
+      expect(teamCreated.body.data.team.members).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ userId: pmUser.id }),
+          expect.objectContaining({ userId: member.id }),
+        ]),
+      );
+
+      const duplicateTeamName = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/teams`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ name: "delivery" });
+      expect(duplicateTeamName.status).toBe(409);
+      expect(duplicateTeamName.body.error.code).toBe(
+        "TEAM_NAME_ALREADY_EXISTS",
+      );
+
+      const teamsForMember = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/teams`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(teamsForMember.status).toBe(200);
+      expect(teamsForMember.body.data.canManage).toBe(false);
+      expect(teamsForMember.body.data.teams).toEqual([
+        expect.objectContaining({ id: teamId, counts: { members: 2 } }),
+      ]);
+
+      const crossTenantTeams = await request(app)
+        .get(`/api/v1/organizations/${orgB.id}/teams`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(crossTenantTeams.status).toBe(404);
+
+      const teamDetail = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/teams/${teamId}`)
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(teamDetail.status).toBe(200);
+      expect(teamDetail.body.data.eligibleMembers).toContainEqual(
+        expect.objectContaining({ id: candidateUser.id }),
+      );
+
+      const ownerAddsTeamMember = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/teams/${teamId}/members`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ userId: candidateUser.id });
+      expect(ownerAddsTeamMember.status).toBe(201);
+      expect(ownerAddsTeamMember.body.data.team.counts).toEqual({
+        members: 3,
+      });
+
+      const duplicateTeamMember = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/teams/${teamId}/members`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ userId: candidateUser.id });
+      expect(duplicateTeamMember.status).toBe(409);
+      expect(duplicateTeamMember.body.error.code).toBe(
+        "TEAM_MEMBER_ALREADY_EXISTS",
+      );
+
+      const teamUpdated = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/teams/${teamId}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Delivery team",
+          leadUserId: candidateUser.id,
+          expectedVersion: 1,
+        });
+      expect(teamUpdated.status).toBe(200);
+      expect(teamUpdated.body.data.team).toMatchObject({
+        id: teamId,
+        name: "Delivery team",
+        version: 2,
+        lead: { id: candidateUser.id, name: "Invited Member" },
+      });
+
+      const staleTeamUpdate = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/teams/${teamId}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ name: "Stale team name", expectedVersion: 1 });
+      expect(staleTeamUpdate.status).toBe(409);
+      expect(staleTeamUpdate.body.error).toMatchObject({
+        code: "VERSION_CONFLICT",
+        currentVersion: 2,
+      });
+
+      const memberTeamPatchDenied = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/teams/${teamId}`)
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ name: "Member rename", expectedVersion: 2 });
+      expect(memberTeamPatchDenied.status).toBe(403);
+
+      const teamLeadRestored = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/teams/${teamId}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ leadUserId: pmUser.id, expectedVersion: 2 });
+      expect(teamLeadRestored.status).toBe(200);
+      expect(teamLeadRestored.body.data.team.version).toBe(3);
+
+      const ownerRemovesTeamMember = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/teams/${teamId}/members/${candidateUser.id}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(ownerRemovesTeamMember.status).toBe(200);
+
+      const removedTeamMemberAgain = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/teams/${teamId}/members/${candidateUser.id}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(removedTeamMemberAgain.status).toBe(404);
+
+      const teamDeleted = await request(app)
+        .delete(`/api/v1/organizations/${orgA.id}/teams/${teamId}`)
+        .set("authorization", `Bearer ${pmAccessToken}`);
+      expect(teamDeleted.status).toBe(200);
+
+      const teamsAfterDelete = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/teams`)
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(teamsAfterDelete.body.data.teams).toEqual([]);
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);
@@ -1906,6 +2059,12 @@ describe("authentication and organization authorization", () => {
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.invitation.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.teamMembership.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.team.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.projectMembership.deleteMany({
