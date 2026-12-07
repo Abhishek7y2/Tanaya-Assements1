@@ -1183,6 +1183,233 @@ describe("authentication and organization authorization", () => {
         .set("authorization", `Bearer ${accessToken}`);
       expect(ownerDeletesOwnAttachment.status).toBe(200);
 
+      const emptyMilestones = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(emptyMilestones.status).toBe(200);
+      expect(emptyMilestones.body.data).toMatchObject({
+        milestones: [],
+        canUpdate: true,
+      });
+
+      const invalidMilestoneDates = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          name: "Invalid milestone dates",
+          startDate: "2026-12-20",
+          dueDate: "2026-12-19",
+        });
+      expect(invalidMilestoneDates.status).toBe(400);
+      expect(invalidMilestoneDates.body.error.code).toBe(
+        "INVALID_MILESTONE_DATES",
+      );
+
+      const invalidMilestoneOwner = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          name: "Invalid milestone owner",
+          ownerId: `missing-user-${suffix}`,
+        });
+      expect(invalidMilestoneOwner.status).toBe(400);
+      expect(invalidMilestoneOwner.body.error.code).toBe(
+        "INVALID_MILESTONE_OWNER",
+      );
+
+      const milestoneCreated = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          name: "Beta launch",
+          description: "Beta delivery checkpoint",
+          status: "IN_PROGRESS",
+          ownerId: member.id,
+          startDate: "2026-12-15",
+          dueDate: "2026-12-22",
+        });
+      expect(milestoneCreated.status).toBe(201);
+      const milestoneId = milestoneCreated.body.data.milestone.id as string;
+      expect(milestoneCreated.body.data.milestone).toMatchObject({
+        name: "Beta launch",
+        description: "Beta delivery checkpoint",
+        status: "IN_PROGRESS",
+        startDate: "2026-12-15T00:00:00.000Z",
+        dueDate: "2026-12-22T00:00:00.000Z",
+        version: 1,
+        owner: { id: member.id, name: "Test Member" },
+        project: { id: projectId, name: "Tenant-owned project" },
+        counts: { tasks: 0, completedTasks: 0 },
+        canUpdate: true,
+      });
+
+      const launchMilestoneCreated = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Launch",
+          status: "NOT_STARTED",
+          dueDate: "2026-12-31",
+        });
+      expect(launchMilestoneCreated.status).toBe(201);
+      const launchMilestoneId = launchMilestoneCreated.body.data.milestone
+        .id as string;
+
+      const milestonesList = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(milestonesList.status).toBe(200);
+      expect(
+        milestonesList.body.data.milestones.map(
+          (milestone: { id: string }) => milestone.id,
+        ),
+      ).toEqual([milestoneId, launchMilestoneId]);
+
+      const crossTenantMilestones = await request(app)
+        .get(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(crossTenantMilestones.status).toBe(404);
+
+      const milestoneTaskCreated = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          title: "Milestone linked task",
+          milestoneId,
+        });
+      expect(milestoneTaskCreated.status).toBe(201);
+
+      const milestonesWithTaskCounts = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(milestonesWithTaskCounts.body.data.milestones[0]).toMatchObject({
+        id: milestoneId,
+        counts: { tasks: 1, completedTasks: 0 },
+      });
+
+      const deleteLinkedMilestone = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${milestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(deleteLinkedMilestone.status).toBe(409);
+      expect(deleteLinkedMilestone.body.error.code).toBe("MILESTONE_IN_USE");
+
+      const invalidMilestoneEditDates = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${milestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ dueDate: "2026-12-14", expectedVersion: 1 });
+      expect(invalidMilestoneEditDates.status).toBe(400);
+      expect(invalidMilestoneEditDates.body.error.code).toBe(
+        "INVALID_MILESTONE_DATES",
+      );
+
+      const invalidMilestoneEditOwner = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${milestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          ownerId: `missing-user-${suffix}`,
+          expectedVersion: 1,
+        });
+      expect(invalidMilestoneEditOwner.status).toBe(400);
+      expect(invalidMilestoneEditOwner.body.error.code).toBe(
+        "INVALID_MILESTONE_OWNER",
+      );
+
+      const milestoneUpdated = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${milestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          status: "COMPLETED",
+          dueDate: "2026-12-20",
+          expectedVersion: 1,
+        });
+      expect(milestoneUpdated.status).toBe(200);
+      expect(milestoneUpdated.body.data.milestone).toMatchObject({
+        id: milestoneId,
+        status: "COMPLETED",
+        dueDate: "2026-12-20T00:00:00.000Z",
+        version: 2,
+      });
+      expect(milestoneUpdated.body.data.milestone.completedAt).toBeTruthy();
+
+      const staleMilestoneUpdate = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${milestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ name: "Stale milestone edit", expectedVersion: 1 });
+      expect(staleMilestoneUpdate.status).toBe(409);
+      expect(staleMilestoneUpdate.body.error).toMatchObject({
+        code: "VERSION_CONFLICT",
+        currentVersion: 2,
+      });
+
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.VIEWER },
+      });
+      const viewerMilestones = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(viewerMilestones.status).toBe(200);
+      expect(viewerMilestones.body.data.canUpdate).toBe(false);
+      const viewerMilestoneCreate = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ name: "Viewer milestone" });
+      expect(viewerMilestoneCreate.status).toBe(403);
+      const viewerMilestoneEdit = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${milestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ name: "Viewer edit", expectedVersion: 2 });
+      expect(viewerMilestoneEdit.status).toBe(403);
+      const viewerMilestoneDelete = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${launchMilestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(viewerMilestoneDelete.status).toBe(403);
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.CONTRIBUTOR },
+      });
+
+      const launchMilestoneDeleted = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/milestones/${launchMilestoneId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(launchMilestoneDeleted.status).toBe(200);
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);

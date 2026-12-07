@@ -160,6 +160,7 @@ model Membership {
   teamLinks        TeamMembership[]
   projectLinks     ProjectMembership[]
   assignedTasks    Task[]              @relation("TaskAssignee")
+  ownedMilestones  Milestone[]         @relation("MilestoneOwner")
   commentMentions  CommentMention[]    @relation("CommentMentions")
   commentReactions CommentReaction[]   @relation("CommentReactions")
 
@@ -280,16 +281,21 @@ model Milestone {
   id             String          @id @default(cuid())
   organizationId String
   projectId      String
+  ownerId        String?
   name           String
   description    String?
   status         MilestoneStatus @default(NOT_STARTED)
+  startDate      DateTime?
   dueDate        DateTime?
+  completedAt    DateTime?
   position       Int             @default(0)
+  version        Int             @default(1)
   createdAt      DateTime        @default(now())
   updatedAt      DateTime        @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   project      Project      @relation(fields: [projectId, organizationId], references: [id, organizationId], onDelete: Restrict)
+  owner        Membership?  @relation("MilestoneOwner", fields: [ownerId, organizationId], references: [userId, organizationId], onDelete: Restrict)
   tasks        Task[]
 
   @@unique([id, organizationId, projectId])

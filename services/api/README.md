@@ -15,6 +15,10 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `GET /api/v1/organizations/:organizationId/dashboard` — access-scoped dashboard KPIs, project progress, task distribution and recent activity.
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
 - `POST /api/v1/organizations/:organizationId/projects` — create a project with optional description/start/due dates (OWNER or PROJECT_MANAGER only).
+- `GET /api/v1/organizations/:organizationId/projects/:projectId/milestones` — list project milestones with owner, dates, linked-task counts, and the caller’s update permission.
+- `POST /api/v1/organizations/:organizationId/projects/:projectId/milestones` — create a milestone for users with project write access; owner must be an active project member and due date must be on or after start date.
+- `PATCH /api/v1/organizations/:organizationId/projects/:projectId/milestones/:milestoneId` — edit milestone fields with `expectedVersion`; validates owner/dates and returns `409 VERSION_CONFLICT` for stale edits.
+- `DELETE /api/v1/organizations/:organizationId/projects/:projectId/milestones/:milestoneId` — delete an unlinked milestone; milestones with linked tasks return `409 MILESTONE_IN_USE`.
 - `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks` — list project tasks for organization/project-authorized users, including project metadata and the caller’s update permission for each task.
 - `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId` — read task metadata, assignee, subtasks, counts, and recent task activity for project-authorized users.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId` — edit task fields with an `expectedVersion`; validates dates and active project-member assignees, records changes transactionally, and returns `409 VERSION_CONFLICT` for stale edits. Project scope is fixed.
@@ -73,4 +77,4 @@ npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```
 
-The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, one-level subtasks, threaded task comments with mentions and reactions, and attachments are implemented, with transactional activity events and optimistic concurrency. Broader subtask editing, milestones, membership-management, and invitation APIs remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.
+The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, one-level subtasks, threaded task comments with mentions and reactions, and attachments are implemented, with transactional activity events and optimistic concurrency. Broader subtask editing, membership-management, and invitation APIs remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.

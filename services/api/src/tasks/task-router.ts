@@ -1,6 +1,7 @@
 import {
   ActivityAction,
   MembershipStatus,
+  MilestoneStatus,
   OrganizationRole,
   ProjectAccessRole,
   TaskPriority,
@@ -459,6 +460,181 @@ function parseDateOnly(value: unknown): Date | null | undefined {
     : undefined;
 }
 
+interface MilestonePayload {
+  name?: string;
+  description?: string | null;
+  status?: MilestoneStatus;
+  ownerId?: string | null;
+  startDate?: Date | null;
+  dueDate?: Date | null;
+  expectedVersion?: number;
+}
+
+function parseMilestonePayload(
+  value: unknown,
+  isCreate: boolean,
+): MilestonePayload | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const payload = value as Record<string, unknown>;
+  const allowedFields = isCreate
+    ? ["name", "description", "status", "ownerId", "startDate", "dueDate"]
+    : [
+        "name",
+        "description",
+        "status",
+        "ownerId",
+        "startDate",
+        "dueDate",
+        "expectedVersion",
+      ];
+  if (Object.keys(payload).some((field) => !allowedFields.includes(field)))
+    return null;
+
+  const parsed: MilestonePayload = {};
+  if ("name" in payload) {
+    if (typeof payload.name !== "string") return null;
+    const name = payload.name.trim();
+    if (!name || name.length > 160) return null;
+    parsed.name = name;
+  } else if (isCreate) {
+    return null;
+  }
+  if ("description" in payload) {
+    if (payload.description === null || payload.description === "") {
+      parsed.description = null;
+    } else if (typeof payload.description === "string") {
+      const description = payload.description.trim();
+      if (description.length > 2000) return null;
+      parsed.description = description || null;
+    } else {
+      return null;
+    }
+  }
+  if ("status" in payload) {
+    const status = Object.values(MilestoneStatus).find(
+      (candidate) => candidate === payload.status,
+    );
+    if (!status) return null;
+    parsed.status = status;
+  }
+  if ("ownerId" in payload) {
+    if (payload.ownerId === null || payload.ownerId === "") {
+      parsed.ownerId = null;
+    } else if (typeof payload.ownerId === "string" && payload.ownerId.trim()) {
+      parsed.ownerId = payload.ownerId.trim();
+    } else {
+      return null;
+    }
+  }
+  if ("startDate" in payload) {
+    const startDate = parseDateOnly(payload.startDate);
+    if (startDate === undefined) return null;
+    parsed.startDate = startDate;
+  }
+  if ("dueDate" in payload) {
+    const dueDate = parseDateOnly(payload.dueDate);
+    if (dueDate === undefined) return null;
+    parsed.dueDate = dueDate;
+  }
+  if (!isCreate) {
+    const expectedVersion = payload.expectedVersion;
+    if (
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1
+    )
+      return null;
+    parsed.expectedVersion = expectedVersion;
+    if (
+      !("name" in payload) &&
+      !("description" in payload) &&
+      !("status" in payload) &&
+      !("ownerId" in payload) &&
+      !("startDate" in payload) &&
+      !("dueDate" in payload)
+    )
+      return null;
+  }
+  return parsed;
+}
+
+function shapeMilestone(
+  milestone: {
+    id: string;
+    name: string;
+    description: string | null;
+    status: MilestoneStatus;
+    startDate: Date | null;
+    dueDate: Date | null;
+    completedAt: Date | null;
+    position: number;
+    version: number;
+    createdAt: Date;
+    updatedAt: Date;
+    owner: {
+      user: { id: string; name: string; email: string };
+    } | null;
+    project: { id: string; name: string };
+    tasks: { status: TaskStatus }[];
+  },
+  canUpdate: boolean,
+) {
+  return {
+    id: milestone.id,
+    name: milestone.name,
+    description: milestone.description,
+    status: milestone.status,
+    startDate: milestone.startDate,
+    dueDate: milestone.dueDate,
+    completedAt: milestone.completedAt,
+    position: milestone.position,
+    version: milestone.version,
+    createdAt: milestone.createdAt,
+    updatedAt: milestone.updatedAt,
+    owner: milestone.owner?.user ?? null,
+    project: milestone.project,
+    counts: {
+      tasks: milestone.tasks.length,
+      completedTasks: milestone.tasks.filter(
+        (task) => task.status === TaskStatus.DONE,
+      ).length,
+    },
+    canUpdate,
+  };
+}
+
+const milestoneSelect = {
+  id: true,
+  name: true,
+  description: true,
+  status: true,
+  startDate: true,
+  dueDate: true,
+  completedAt: true,
+  position: true,
+  version: true,
+  createdAt: true,
+  updatedAt: true,
+  owner: {
+    select: {
+      user: { select: { id: true, name: true, email: true } },
+    },
+  },
+  project: { select: { id: true, name: true } },
+  tasks: { select: { status: true } },
+} as const;
+
+function sendMilestoneNotFound(res: Response) {
+  res.status(404).json({
+    error: {
+      code: "MILESTONE_NOT_FOUND",
+      message: "The requested milestone was not found in this project.",
+      requestId: res.locals.requestId,
+    },
+  });
+}
+
 class BulkTaskUpdateError extends Error {
   constructor(
     readonly kind: "not-found" | "conflict",
@@ -658,6 +834,428 @@ taskRouter.get(
           })),
       },
     });
+  },
+);
+
+taskRouter.get(
+  "/:organizationId/projects/:projectId/milestones",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const canUpdate =
+      (await projectAccess(auth, organizationId, projectId, true)) ===
+      "allowed";
+    const milestones = await prisma.milestone.findMany({
+      where: { organizationId, projectId },
+      orderBy: [
+        { position: "asc" },
+        { dueDate: { sort: "asc", nulls: "last" } },
+        { createdAt: "asc" },
+      ],
+      select: milestoneSelect,
+    });
+    res.status(200).json({
+      data: {
+        milestones: milestones.map((milestone) =>
+          shapeMilestone(milestone, canUpdate),
+        ),
+        canUpdate,
+      },
+    });
+  },
+);
+
+taskRouter.post(
+  "/:organizationId/projects/:projectId/milestones",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const payload = parseMilestonePayload(req.body, true);
+    if (!payload || !payload.name) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide a milestone name up to 160 characters, optional description up to 2000 characters, valid status, owner, and dates.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (
+      payload.startDate &&
+      payload.dueDate &&
+      payload.startDate.getTime() > payload.dueDate.getTime()
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_MILESTONE_DATES",
+          message: "The due date must be on or after the start date.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      if (payload.ownerId) {
+        const owner = await tx.projectMembership.findFirst({
+          where: {
+            organizationId,
+            projectId,
+            userId: payload.ownerId,
+            member: { status: MembershipStatus.ACTIVE },
+          },
+          select: { id: true },
+        });
+        if (!owner) return { kind: "invalid-owner" as const };
+      }
+      const highestPosition = await tx.milestone.aggregate({
+        where: { organizationId, projectId },
+        _max: { position: true },
+      });
+      const status = payload.status ?? MilestoneStatus.NOT_STARTED;
+      const milestone = await tx.milestone.create({
+        data: {
+          organizationId,
+          projectId,
+          ownerId: payload.ownerId ?? null,
+          name: payload.name!,
+          description: payload.description ?? null,
+          status,
+          startDate: payload.startDate ?? null,
+          dueDate: payload.dueDate ?? null,
+          completedAt: status === MilestoneStatus.COMPLETED ? new Date() : null,
+          position: (highestPosition._max.position ?? -1) + 1,
+        },
+        select: milestoneSelect,
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          action: ActivityAction.MILESTONE_CREATED,
+          details: {
+            milestoneId: milestone.id,
+            name: milestone.name,
+            status: milestone.status,
+            ownerId: payload.ownerId ?? null,
+          },
+        },
+      });
+      return { kind: "created" as const, milestone };
+    });
+
+    if (result.kind === "invalid-owner") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_MILESTONE_OWNER",
+          message: "The milestone owner must be an active project member.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(201).json({
+      data: { milestone: shapeMilestone(result.milestone, true) },
+    });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/milestones/:milestoneId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const milestoneId = param(req, "milestoneId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const payload = parseMilestonePayload(req.body, false);
+    if (!payload || payload.expectedVersion === undefined) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide editable milestone fields and a positive expectedVersion.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const expectedVersion = payload.expectedVersion;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.milestone.findFirst({
+        where: { id: milestoneId, organizationId, projectId },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          status: true,
+          ownerId: true,
+          startDate: true,
+          dueDate: true,
+          version: true,
+        },
+      });
+      if (!current) return { kind: "not-found" as const };
+      if (current.version !== expectedVersion)
+        return {
+          kind: "conflict" as const,
+          currentVersion: current.version,
+        };
+
+      const nextStartDate =
+        payload.startDate !== undefined ? payload.startDate : current.startDate;
+      const nextDueDate =
+        payload.dueDate !== undefined ? payload.dueDate : current.dueDate;
+      if (
+        nextStartDate &&
+        nextDueDate &&
+        nextStartDate.getTime() > nextDueDate.getTime()
+      )
+        return { kind: "invalid-dates" as const };
+
+      if (
+        payload.ownerId !== undefined &&
+        payload.ownerId !== null &&
+        payload.ownerId !== current.ownerId
+      ) {
+        const owner = await tx.projectMembership.findFirst({
+          where: {
+            organizationId,
+            projectId,
+            userId: payload.ownerId,
+            member: { status: MembershipStatus.ACTIVE },
+          },
+          select: { id: true },
+        });
+        if (!owner) return { kind: "invalid-owner" as const };
+      }
+
+      const changes: Record<
+        string,
+        { from: string | null; to: string | null }
+      > = {};
+      const updateData: {
+        name?: string;
+        description?: string | null;
+        status?: MilestoneStatus;
+        ownerId?: string | null;
+        startDate?: Date | null;
+        dueDate?: Date | null;
+        completedAt?: Date | null;
+        version: { increment: number };
+      } = { version: { increment: 1 } };
+
+      if (payload.name !== undefined && payload.name !== current.name) {
+        updateData.name = payload.name;
+        changes.name = { from: current.name, to: payload.name };
+      }
+      if (
+        payload.description !== undefined &&
+        payload.description !== current.description
+      ) {
+        updateData.description = payload.description;
+        changes.description = {
+          from: current.description,
+          to: payload.description,
+        };
+      }
+      if (payload.status !== undefined && payload.status !== current.status) {
+        updateData.status = payload.status;
+        updateData.completedAt =
+          payload.status === MilestoneStatus.COMPLETED ? new Date() : null;
+        changes.status = { from: current.status, to: payload.status };
+      }
+      if (
+        payload.ownerId !== undefined &&
+        payload.ownerId !== current.ownerId
+      ) {
+        updateData.ownerId = payload.ownerId;
+        changes.ownerId = { from: current.ownerId, to: payload.ownerId };
+      }
+      if (
+        payload.startDate !== undefined &&
+        (payload.startDate?.getTime() ?? null) !==
+          (current.startDate?.getTime() ?? null)
+      ) {
+        updateData.startDate = payload.startDate;
+        changes.startDate = {
+          from: current.startDate?.toISOString() ?? null,
+          to: payload.startDate?.toISOString() ?? null,
+        };
+      }
+      if (
+        payload.dueDate !== undefined &&
+        (payload.dueDate?.getTime() ?? null) !==
+          (current.dueDate?.getTime() ?? null)
+      ) {
+        updateData.dueDate = payload.dueDate;
+        changes.dueDate = {
+          from: current.dueDate?.toISOString() ?? null,
+          to: payload.dueDate?.toISOString() ?? null,
+        };
+      }
+
+      if (Object.keys(changes).length === 0)
+        return { kind: "unchanged" as const, version: current.version };
+
+      const updated = await tx.milestone.updateMany({
+        where: {
+          id: milestoneId,
+          organizationId,
+          projectId,
+          version: expectedVersion,
+        },
+        data: updateData,
+      });
+      if (updated.count !== 1) {
+        const latest = await tx.milestone.findFirst({
+          where: { id: milestoneId, organizationId, projectId },
+          select: { version: true },
+        });
+        return {
+          kind: "conflict" as const,
+          currentVersion: latest?.version,
+        };
+      }
+
+      const milestone = await tx.milestone.findFirstOrThrow({
+        where: { id: milestoneId, organizationId, projectId },
+        select: milestoneSelect,
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          action: ActivityAction.MILESTONE_UPDATED,
+          details: {
+            milestoneId,
+            changes,
+            version: milestone.version,
+          },
+        },
+      });
+      return { kind: "updated" as const, milestone };
+    });
+
+    if (result.kind === "not-found") return sendMilestoneNotFound(res);
+    if (result.kind === "conflict") {
+      res.status(409).json({
+        error: {
+          code: "VERSION_CONFLICT",
+          message:
+            "The milestone changed since it was loaded. Refresh and retry with the latest version.",
+          currentVersion: result.currentVersion,
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "invalid-dates") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_MILESTONE_DATES",
+          message: "The due date must be on or after the start date.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "invalid-owner") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_MILESTONE_OWNER",
+          message: "The milestone owner must be an active project member.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "unchanged") {
+      res.status(200).json({
+        data: {
+          milestone: { id: milestoneId, version: result.version },
+        },
+      });
+      return;
+    }
+    res.status(200).json({
+      data: { milestone: shapeMilestone(result.milestone, true) },
+    });
+  },
+);
+
+taskRouter.delete(
+  "/:organizationId/projects/:projectId/milestones/:milestoneId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const milestoneId = param(req, "milestoneId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.milestone.findFirst({
+        where: { id: milestoneId, organizationId, projectId },
+        select: { id: true, name: true },
+      });
+      if (!current) return { kind: "not-found" as const };
+      const linkedTasks = await tx.task.count({
+        where: { organizationId, projectId, milestoneId },
+      });
+      if (linkedTasks > 0) return { kind: "in-use" as const };
+
+      await tx.milestone.delete({
+        where: { id: milestoneId, organizationId, projectId },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          action: ActivityAction.MILESTONE_UPDATED,
+          details: { milestoneDeleted: milestoneId, name: current.name },
+        },
+      });
+      return { kind: "deleted" as const };
+    });
+
+    if (result.kind === "not-found") return sendMilestoneNotFound(res);
+    if (result.kind === "in-use") {
+      res.status(409).json({
+        error: {
+          code: "MILESTONE_IN_USE",
+          message:
+            "This milestone still has linked tasks. Reassign or remove those tasks before deleting it.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({ data: { deleted: true, id: milestoneId } });
   },
 );
 

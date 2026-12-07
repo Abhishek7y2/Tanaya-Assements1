@@ -17,6 +17,8 @@ import {
   type AuthUser,
   type BoardTask,
   type DashboardData,
+  type Milestone,
+  type MilestoneInput,
   type Organization,
   type ProjectRecord,
   type ProjectTaskMember,
@@ -33,7 +35,13 @@ import {
 
 type Screen = "checking" | "login" | "dashboard";
 type WorkspaceView =
-  "overview" | "projects" | "tasks" | "board" | "list" | "calendar";
+  | "overview"
+  | "projects"
+  | "tasks"
+  | "board"
+  | "list"
+  | "calendar"
+  | "milestones";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -78,6 +86,7 @@ function statusLabel(status: string): string {
     IN_REVIEW: "In review",
     BLOCKED: "Blocked",
     DONE: "Completed",
+    NOT_STARTED: "Not started",
     ACTIVE: "Active",
     PLANNING: "Planning",
     ON_HOLD: "On hold",
@@ -380,6 +389,7 @@ function Dashboard({
   onOpenBoard,
   onOpenTaskList,
   onOpenCalendar,
+  onOpenMilestones,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -402,6 +412,10 @@ function Dashboard({
   onUploadTaskAttachment,
   onDownloadTaskAttachment,
   onDeleteTaskAttachment,
+  onLoadMilestones,
+  onCreateMilestone,
+  onUpdateMilestone,
+  onDeleteMilestone,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -427,6 +441,7 @@ function Dashboard({
   onOpenBoard: () => Promise<void>;
   onOpenTaskList: () => Promise<void>;
   onOpenCalendar: () => Promise<void>;
+  onOpenMilestones: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -484,6 +499,15 @@ function Dashboard({
     task: TaskDetail,
     attachmentId: string,
   ) => Promise<void>;
+  onLoadMilestones: (
+    projectId: string,
+  ) => Promise<{ milestones: Milestone[]; canUpdate: boolean }>;
+  onCreateMilestone: (projectId: string, data: MilestoneInput) => Promise<void>;
+  onUpdateMilestone: (
+    milestone: Milestone,
+    data: MilestoneInput,
+  ) => Promise<void>;
+  onDeleteMilestone: (milestone: Milestone) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -557,6 +581,31 @@ function Dashboard({
   const [attachmentSubmitting, setAttachmentSubmitting] = useState(false);
   const [attachmentError, setAttachmentError] = useState("");
   const [deletingAttachmentId, setDeletingAttachmentId] = useState("");
+  const [milestones, setMilestones] = useState<Milestone[]>([]);
+  const [milestoneCanUpdate, setMilestoneCanUpdate] = useState(false);
+  const [milestonesLoading, setMilestonesLoading] = useState(false);
+  const [milestonesError, setMilestonesError] = useState("");
+  const [milestoneRetry, setMilestoneRetry] = useState(0);
+  const [milestoneNotice, setMilestoneNotice] = useState("");
+  const [showMilestoneForm, setShowMilestoneForm] = useState(false);
+  const [editingMilestone, setEditingMilestone] = useState<Milestone | null>(
+    null,
+  );
+  const [milestoneName, setMilestoneName] = useState("");
+  const [milestoneDescription, setMilestoneDescription] = useState("");
+  const [milestoneStatus, setMilestoneStatus] = useState("NOT_STARTED");
+  const [milestoneOwnerId, setMilestoneOwnerId] = useState("");
+  const [milestoneStartDate, setMilestoneStartDate] = useState("");
+  const [milestoneDueDate, setMilestoneDueDate] = useState("");
+  const [milestoneMembers, setMilestoneMembers] = useState<ProjectTaskMember[]>(
+    [],
+  );
+  const [milestoneMembersLoading, setMilestoneMembersLoading] = useState(false);
+  const [milestoneMembersRetry, setMilestoneMembersRetry] = useState(0);
+  const [milestoneMembersError, setMilestoneMembersError] = useState("");
+  const [milestoneSubmitting, setMilestoneSubmitting] = useState(false);
+  const [milestoneError, setMilestoneError] = useState("");
+  const [deletingMilestoneId, setDeletingMilestoneId] = useState("");
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [projectDescription, setProjectDescription] = useState("");
@@ -865,6 +914,81 @@ function Dashboard({
     };
   }, [onLoadTaskAttachments, taskAttachmentRetry, taskDetailTarget]);
   useEffect(() => {
+    if (view !== "milestones" || !boardProjectId) {
+      setMilestones([]);
+      setMilestoneCanUpdate(false);
+      setMilestonesError("");
+      return;
+    }
+    let current = true;
+    setMilestones([]);
+    setMilestoneCanUpdate(false);
+    setMilestonesError("");
+    setMilestoneNotice("");
+    setMilestonesLoading(true);
+    onLoadMilestones(boardProjectId)
+      .then((response) => {
+        if (current) {
+          setMilestones(response.milestones);
+          setMilestoneCanUpdate(response.canUpdate);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setMilestones([]);
+          setMilestoneCanUpdate(false);
+          setMilestonesError(
+            cause instanceof Error
+              ? cause.message
+              : "Milestones could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setMilestonesLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [boardProjectId, milestoneRetry, onLoadMilestones, view]);
+
+  useEffect(() => {
+    if (!showMilestoneForm || !boardProjectId) {
+      setMilestoneMembers([]);
+      setMilestoneMembersError("");
+      return;
+    }
+    let current = true;
+    setMilestoneMembersLoading(true);
+    setMilestoneMembersError("");
+    onLoadProjectMembers(boardProjectId)
+      .then((members) => {
+        if (current) setMilestoneMembers(members);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setMilestoneMembers([]);
+          setMilestoneMembersError(
+            cause instanceof Error
+              ? cause.message
+              : "Project members could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setMilestoneMembersLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    boardProjectId,
+    milestoneMembersRetry,
+    onLoadProjectMembers,
+    showMilestoneForm,
+  ]);
+
+  useEffect(() => {
     setTaskDetailNotice("");
   }, [taskDetailTarget?.id]);
   const role =
@@ -1165,6 +1289,127 @@ function Dashboard({
       );
     } finally {
       setProjectSubmitting(false);
+    }
+  }
+
+  async function reloadMilestones() {
+    if (!boardProjectId) return;
+    const response = await onLoadMilestones(boardProjectId);
+    setMilestones(response.milestones);
+    setMilestoneCanUpdate(response.canUpdate);
+  }
+
+  function resetMilestoneForm() {
+    setEditingMilestone(null);
+    setMilestoneName("");
+    setMilestoneDescription("");
+    setMilestoneStatus("NOT_STARTED");
+    setMilestoneOwnerId("");
+    setMilestoneStartDate("");
+    setMilestoneDueDate("");
+    setMilestoneError("");
+  }
+
+  function openNewMilestone() {
+    resetMilestoneForm();
+    setMilestoneNotice("");
+    setShowMilestoneForm(true);
+  }
+
+  function openEditMilestone(milestone: Milestone) {
+    setEditingMilestone(milestone);
+    setMilestoneName(milestone.name);
+    setMilestoneDescription(milestone.description ?? "");
+    setMilestoneStatus(milestone.status);
+    setMilestoneOwnerId(milestone.owner?.id ?? "");
+    setMilestoneStartDate(milestone.startDate?.slice(0, 10) ?? "");
+    setMilestoneDueDate(milestone.dueDate?.slice(0, 10) ?? "");
+    setMilestoneError("");
+    setMilestoneNotice("");
+    setShowMilestoneForm(true);
+  }
+
+  async function submitMilestone(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!boardProjectId) return;
+    setMilestoneSubmitting(true);
+    setMilestoneError("");
+    if (
+      milestoneStartDate &&
+      milestoneDueDate &&
+      milestoneDueDate < milestoneStartDate
+    ) {
+      setMilestoneError("Due date must be on or after the start date.");
+      setMilestoneSubmitting(false);
+      return;
+    }
+    if (milestoneMembersError) {
+      setMilestoneError("Reload project members before saving this milestone.");
+      setMilestoneSubmitting(false);
+      return;
+    }
+    const data: MilestoneInput = {
+      name: milestoneName.trim(),
+      description: milestoneDescription.trim() || null,
+      status: milestoneStatus,
+      ownerId: milestoneOwnerId || null,
+      startDate: milestoneStartDate || null,
+      dueDate: milestoneDueDate || null,
+    };
+    try {
+      if (editingMilestone) {
+        await onUpdateMilestone(editingMilestone, data);
+      } else {
+        await onCreateMilestone(boardProjectId, data);
+      }
+      await reloadMilestones();
+      resetMilestoneForm();
+      setShowMilestoneForm(false);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await reloadMilestones();
+        resetMilestoneForm();
+        setShowMilestoneForm(false);
+        setMilestoneNotice(
+          "This milestone changed elsewhere. The latest version has been loaded; your draft was not saved.",
+        );
+      } else {
+        setMilestoneError(
+          cause instanceof Error
+            ? cause.message
+            : "Milestone could not be saved.",
+        );
+      }
+    } finally {
+      setMilestoneSubmitting(false);
+    }
+  }
+
+  async function deleteSelectedMilestone(milestone: Milestone) {
+    if (
+      !window.confirm(
+        milestone.counts.tasks > 0
+          ? `Delete ${milestone.name}? It still has linked tasks, so the server may reject this until they are reassigned.`
+          : `Delete ${milestone.name}?`,
+      )
+    )
+      return;
+    setDeletingMilestoneId(milestone.id);
+    setMilestoneNotice("");
+    try {
+      await onDeleteMilestone(milestone);
+      await reloadMilestones();
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await reloadMilestones().catch(() => undefined);
+      }
+      setMilestoneNotice(
+        cause instanceof Error
+          ? cause.message
+          : "Milestone could not be deleted.",
+      );
+    } finally {
+      setDeletingMilestoneId("");
     }
   }
 
@@ -1849,7 +2094,10 @@ function Dashboard({
             >
               <span className="nav-icon">☰</span>Tasks
             </NavButton>
-            <NavButton disabled>
+            <NavButton
+              active={view === "milestones"}
+              onClick={() => void onOpenMilestones()}
+            >
               <span className="nav-icon">◇</span>Milestones
             </NavButton>
           </div>
@@ -1959,19 +2207,23 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "calendar"
-                    ? "TASK CALENDAR"
-                    : view === "board"
-                      ? "TASK BOARD"
-                      : view === "list"
-                        ? "TASK LIST"
-                        : view === "tasks"
-                          ? "MY WORK"
-                          : "OVERVIEW"}
+                  : view === "milestones"
+                    ? "MILESTONE TIMELINE"
+                    : view === "calendar"
+                      ? "TASK CALENDAR"
+                      : view === "board"
+                        ? "TASK BOARD"
+                        : view === "list"
+                          ? "TASK LIST"
+                          : view === "tasks"
+                            ? "MY WORK"
+                            : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "milestones" ? (
+                  "Milestones"
                 ) : view === "calendar" ? (
                   "Task calendar"
                 ) : view === "board" ? (
@@ -1989,15 +2241,17 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "calendar"
-                    ? "See upcoming work and reschedule tasks on the calendar."
-                    : view === "board"
-                      ? "Plan and move project work through each stage."
-                      : view === "list"
-                        ? "Sort, filter, and update tasks across your project."
-                        : view === "tasks"
-                          ? "Your assigned work, due dates and current priorities."
-                          : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "milestones"
+                    ? "Track delivery milestones, owners, dates and linked task progress."
+                    : view === "calendar"
+                      ? "See upcoming work and reschedule tasks on the calendar."
+                      : view === "board"
+                        ? "Plan and move project work through each stage."
+                        : view === "list"
+                          ? "Sort, filter, and update tasks across your project."
+                          : view === "tasks"
+                            ? "Your assigned work, due dates and current priorities."
+                            : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -2009,6 +2263,21 @@ function Dashboard({
                     type="button"
                   >
                     <span aria-hidden="true">＋</span> New project
+                  </button>
+                )}
+              </div>
+            ) : view === "milestones" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {milestones.length} milestones
+                </span>
+                {milestoneCanUpdate && (
+                  <button
+                    className="button button-primary"
+                    onClick={openNewMilestone}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> New milestone
                   </button>
                 )}
               </div>
@@ -2431,6 +2700,222 @@ function Dashboard({
                         : "No tasks yet"
                     }
                     detail="Create a task from one of your accessible projects to get started."
+                  />
+                )}
+              </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "milestones" ? (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="Milestone summary"
+              >
+                <PortfolioStat
+                  label="Total milestones"
+                  count={milestones.length}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Completed"
+                  count={
+                    milestones.filter(
+                      (milestone) => milestone.status === "COMPLETED",
+                    ).length
+                  }
+                  tone="green"
+                />
+                <PortfolioStat
+                  label="In progress"
+                  count={
+                    milestones.filter(
+                      (milestone) => milestone.status === "IN_PROGRESS",
+                    ).length
+                  }
+                  tone="amber"
+                />
+                <PortfolioStat
+                  label="Overdue"
+                  count={
+                    milestones.filter(
+                      (milestone) =>
+                        milestone.status !== "COMPLETED" &&
+                        milestone.dueDate &&
+                        milestone.dueDate.slice(0, 10) <
+                          new Date().toISOString().slice(0, 10),
+                    ).length
+                  }
+                  tone="blue"
+                />
+              </section>
+
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Milestone timeline</h2>
+                    <p>
+                      Delivery checkpoints for the selected project, with owners
+                      and linked task progress.
+                    </p>
+                  </div>
+                  <div className="portfolio-controls">
+                    <label className="project-filter-label">
+                      <span className="visually-hidden">
+                        Select project for milestones
+                      </span>
+                      <select
+                        aria-label="Select project for milestones"
+                        onChange={(event) =>
+                          void onSelectBoardProject(event.target.value)
+                        }
+                        value={boardProjectId}
+                      >
+                        {projects.map((project) => (
+                          <option key={project.id} value={project.id}>
+                            {project.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <span className="panel-kicker">
+                      {milestones.length} shown
+                    </span>
+                  </div>
+                </div>
+
+                {milestoneNotice && (
+                  <p className="task-detail-notice" role="status">
+                    {milestoneNotice}
+                  </p>
+                )}
+
+                {milestonesLoading ? (
+                  <div className="task-detail-message" role="status">
+                    Loading milestones…
+                  </div>
+                ) : milestonesError ? (
+                  <div className="task-detail-message" role="alert">
+                    <p>{milestonesError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setMilestoneRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : milestones.length ? (
+                  <ol className="milestone-timeline">
+                    {milestones.map((milestone) => {
+                      const progress = milestone.counts.tasks
+                        ? Math.round(
+                            (milestone.counts.completedTasks /
+                              milestone.counts.tasks) *
+                              100,
+                          )
+                        : milestone.status === "COMPLETED"
+                          ? 100
+                          : 0;
+                      return (
+                        <li className="milestone-item" key={milestone.id}>
+                          <span
+                            aria-hidden="true"
+                            className={`kanban-status-dot ${statusTone(milestone.status)}`}
+                          />
+                          <div className="milestone-card">
+                            <div className="milestone-card-heading">
+                              <div>
+                                <h3>{milestone.name}</h3>
+                                <p>
+                                  {milestone.description ||
+                                    "No description provided."}
+                                </p>
+                              </div>
+                              <span
+                                className={`status-badge ${statusTone(milestone.status)}`}
+                              >
+                                {statusLabel(milestone.status)}
+                              </span>
+                            </div>
+                            <div className="milestone-meta">
+                              <span>
+                                Owner{" "}
+                                <strong>
+                                  {milestone.owner?.name ?? "Unassigned"}
+                                </strong>
+                              </span>
+                              <span>
+                                Start{" "}
+                                <strong>
+                                  {dateLabel(milestone.startDate, "Not set")}
+                                </strong>
+                              </span>
+                              <span>
+                                Due{" "}
+                                <strong>
+                                  {dateLabel(milestone.dueDate, "Not set")}
+                                </strong>
+                              </span>
+                              <span>
+                                Tasks{" "}
+                                <strong>
+                                  {milestone.counts.completedTasks}/
+                                  {milestone.counts.tasks} complete
+                                </strong>
+                              </span>
+                            </div>
+                            <div
+                              aria-label={`${progress}% of linked tasks complete`}
+                              className="milestone-progress"
+                              role="progressbar"
+                              aria-valuemax={100}
+                              aria-valuemin={0}
+                              aria-valuenow={progress}
+                            >
+                              <span style={{ width: `${progress}%` }} />
+                            </div>
+                            {milestone.canUpdate && (
+                              <div className="task-comment-actions">
+                                <button
+                                  className="task-comment-action"
+                                  onClick={() => openEditMilestone(milestone)}
+                                  type="button"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  className="task-comment-action is-danger"
+                                  disabled={
+                                    deletingMilestoneId === milestone.id
+                                  }
+                                  onClick={() =>
+                                    void deleteSelectedMilestone(milestone)
+                                  }
+                                  type="button"
+                                >
+                                  {deletingMilestoneId === milestone.id
+                                    ? "Deleting…"
+                                    : "Delete"}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
+                ) : (
+                  <EmptyState
+                    title="No milestones yet"
+                    detail="Add a milestone to mark a delivery checkpoint for this project."
                   />
                 )}
               </section>
@@ -3894,6 +4379,185 @@ function Dashboard({
                   type="submit"
                 >
                   {projectSubmitting ? "Creating…" : "Create project"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {showMilestoneForm && (
+        <div className="modal-backdrop">
+          <section
+            aria-labelledby="milestone-form-heading"
+            aria-modal="true"
+            className="task-modal create-task-modal"
+            role="dialog"
+          >
+            <div className="modal-heading">
+              <div>
+                <span className="login-eyebrow">MILESTONE TIMELINE</span>
+                <h2 id="milestone-form-heading">
+                  {editingMilestone ? "Edit milestone" : "Create milestone"}
+                </h2>
+                <p>
+                  Set a delivery checkpoint for{" "}
+                  {projects.find((project) => project.id === boardProjectId)
+                    ?.name ?? "the selected project"}
+                  .
+                </p>
+              </div>
+              <button
+                aria-label="Close milestone form"
+                className="modal-close"
+                onClick={() => {
+                  setShowMilestoneForm(false);
+                  resetMilestoneForm();
+                }}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <form className="task-form" onSubmit={submitMilestone}>
+              <label htmlFor="milestone-name">Name</label>
+              <input
+                id="milestone-name"
+                maxLength={160}
+                onChange={(event) => setMilestoneName(event.target.value)}
+                placeholder="e.g. Beta launch"
+                required
+                value={milestoneName}
+              />
+
+              <label htmlFor="milestone-description">Description</label>
+              <textarea
+                id="milestone-description"
+                maxLength={2000}
+                onChange={(event) =>
+                  setMilestoneDescription(event.target.value)
+                }
+                rows={3}
+                value={milestoneDescription}
+              />
+
+              <div className="form-row">
+                <div>
+                  <label htmlFor="milestone-status">Status</label>
+                  <select
+                    id="milestone-status"
+                    onChange={(event) => setMilestoneStatus(event.target.value)}
+                    value={milestoneStatus}
+                  >
+                    <option value="NOT_STARTED">Not started</option>
+                    <option value="IN_PROGRESS">In progress</option>
+                    <option value="COMPLETED">Completed</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="milestone-owner">
+                    Owner <span className="optional-label">optional</span>
+                  </label>
+                  <select
+                    disabled={milestoneMembersLoading}
+                    id="milestone-owner"
+                    onChange={(event) =>
+                      setMilestoneOwnerId(event.target.value)
+                    }
+                    value={milestoneOwnerId}
+                  >
+                    <option value="">Unassigned</option>
+                    {editingMilestone?.owner &&
+                      !milestoneMembers.some(
+                        (member) => member.id === editingMilestone.owner?.id,
+                      ) && (
+                        <option disabled value={editingMilestone.owner.id}>
+                          {editingMilestone.owner.name} (not an active project
+                          member)
+                        </option>
+                      )}
+                    {milestoneMembers.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name} · {member.accessRole.toLowerCase()}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {milestoneMembersLoading && (
+                <p className="form-note">Loading active project members…</p>
+              )}
+              {milestoneMembersError && (
+                <div className="task-edit-member-error" role="alert">
+                  {milestoneMembersError}
+                  <button
+                    className="button button-secondary"
+                    onClick={() =>
+                      setMilestoneMembersRetry((retry) => retry + 1)
+                    }
+                    type="button"
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              <div className="form-row">
+                <div>
+                  <label htmlFor="milestone-start-date">Start date</label>
+                  <input
+                    id="milestone-start-date"
+                    onChange={(event) =>
+                      setMilestoneStartDate(event.target.value)
+                    }
+                    type="date"
+                    value={milestoneStartDate}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="milestone-due-date">Due date</label>
+                  <input
+                    id="milestone-due-date"
+                    onChange={(event) =>
+                      setMilestoneDueDate(event.target.value)
+                    }
+                    type="date"
+                    value={milestoneDueDate}
+                  />
+                </div>
+              </div>
+
+              {milestoneError && (
+                <p className="form-error" role="alert">
+                  {milestoneError}
+                </p>
+              )}
+              <div className="modal-actions">
+                <button
+                  className="button button-secondary"
+                  disabled={milestoneSubmitting}
+                  onClick={() => {
+                    setShowMilestoneForm(false);
+                    resetMilestoneForm();
+                  }}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  disabled={
+                    milestoneSubmitting ||
+                    milestoneMembersLoading ||
+                    Boolean(milestoneMembersError)
+                  }
+                  type="submit"
+                >
+                  {milestoneSubmitting
+                    ? "Saving…"
+                    : editingMilestone
+                      ? "Save milestone"
+                      : "Create milestone"}
                 </button>
               </div>
             </form>
@@ -5674,6 +6338,57 @@ export default function Home() {
     await refreshTaskViews(task.project.id);
   }
 
+  const handleLoadMilestones = useCallback(
+    async (projectId: string) => {
+      return api.milestones(token, organizationId, projectId);
+    },
+    [organizationId, token],
+  );
+
+  async function handleCreateMilestone(
+    projectId: string,
+    data: MilestoneInput,
+  ) {
+    await api.createMilestone(token, organizationId, projectId, data);
+    await loadDashboard(token, organizationId);
+  }
+
+  async function handleUpdateMilestone(
+    milestone: Milestone,
+    data: MilestoneInput,
+  ) {
+    try {
+      await api.updateMilestone(
+        token,
+        organizationId,
+        milestone.project.id,
+        milestone.id,
+        data,
+        milestone.version,
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await loadDashboard(token, organizationId);
+      }
+      throw cause;
+    }
+    await loadDashboard(token, organizationId);
+  }
+
+  async function handleDeleteMilestone(milestone: Milestone) {
+    await api.deleteMilestone(
+      token,
+      organizationId,
+      milestone.project.id,
+      milestone.id,
+    );
+    await loadDashboard(token, organizationId);
+  }
+
+  async function handleOpenMilestones() {
+    setView("milestones");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -5832,6 +6547,7 @@ export default function Home() {
         onOpenBoard={handleOpenBoard}
         onOpenTaskList={handleOpenTaskList}
         onOpenCalendar={handleOpenCalendar}
+        onOpenMilestones={handleOpenMilestones}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -5852,6 +6568,10 @@ export default function Home() {
         onUploadTaskAttachment={handleUploadTaskAttachment}
         onDownloadTaskAttachment={handleDownloadTaskAttachment}
         onDeleteTaskAttachment={handleDeleteTaskAttachment}
+        onLoadMilestones={handleLoadMilestones}
+        onCreateMilestone={handleCreateMilestone}
+        onUpdateMilestone={handleUpdateMilestone}
+        onDeleteMilestone={handleDeleteMilestone}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

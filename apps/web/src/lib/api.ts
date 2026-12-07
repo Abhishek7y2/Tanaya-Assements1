@@ -99,6 +99,33 @@ export interface ProjectTaskMember {
   accessRole: string;
 }
 
+export interface Milestone {
+  id: string;
+  name: string;
+  description: string | null;
+  status: string;
+  startDate: string | null;
+  dueDate: string | null;
+  completedAt: string | null;
+  position: number;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  owner: { id: string; name: string; email: string } | null;
+  project: { id: string; name: string };
+  counts: { tasks: number; completedTasks: number };
+  canUpdate: boolean;
+}
+
+export interface MilestoneInput {
+  name: string;
+  description?: string | null;
+  status?: string;
+  ownerId?: string | null;
+  startDate?: string | null;
+  dueDate?: string | null;
+}
+
 export interface TaskSubtask {
   id: string;
   title: string;
@@ -546,6 +573,47 @@ export const api = {
     return request<{ members: ProjectTaskMember[] }>(
       `/organizations/${organizationId}/projects/${projectId}/members`,
       { token },
+    );
+  },
+  milestones(token: string, organizationId: string, projectId: string) {
+    return request<{ milestones: Milestone[]; canUpdate: boolean }>(
+      `/organizations/${organizationId}/projects/${projectId}/milestones`,
+      { token },
+    );
+  },
+  createMilestone(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    data: MilestoneInput,
+  ) {
+    return request<{ milestone: Milestone }>(
+      `/organizations/${organizationId}/projects/${projectId}/milestones`,
+      { token, method: "POST", body: data },
+    );
+  },
+  updateMilestone(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    milestoneId: string,
+    data: MilestoneInput,
+    expectedVersion: number,
+  ) {
+    return request<{ milestone: Milestone }>(
+      `/organizations/${organizationId}/projects/${projectId}/milestones/${milestoneId}`,
+      { token, method: "PATCH", body: { ...data, expectedVersion } },
+    );
+  },
+  deleteMilestone(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    milestoneId: string,
+  ) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/projects/${projectId}/milestones/${milestoneId}`,
+      { token, method: "DELETE" },
     );
   },
   createProject(
