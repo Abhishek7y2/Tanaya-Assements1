@@ -15,6 +15,11 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `GET /api/v1/organizations/:organizationId/dashboard` — access-scoped dashboard KPIs, project progress, task distribution and recent activity.
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
 - `POST /api/v1/organizations/:organizationId/projects` — create a project with optional description/start/due dates (OWNER or PROJECT_MANAGER only).
+- `PATCH /api/v1/organizations/:organizationId/projects/:projectId` — edit project name, description, status, or dates with `expectedVersion` (organization owner/project manager or project manager only); stale edits return `409 VERSION_CONFLICT`.
+- `GET /api/v1/organizations/:organizationId/projects/:projectId/memberships` — list project memberships and eligible active organization members for project-authorized readers, including whether the caller can manage members.
+- `POST /api/v1/organizations/:organizationId/projects/:projectId/members` — add an active organization member to a project (project administrators only).
+- `PATCH /api/v1/organizations/:organizationId/projects/:projectId/members/:userId` — change a project member’s access role (administrators only; users cannot change their own role).
+- `DELETE /api/v1/organizations/:organizationId/projects/:projectId/members/:userId` — remove a project member (administrators only; users cannot remove themselves).
 - `GET /api/v1/organizations/:organizationId/projects/:projectId/milestones` — list project milestones with owner, dates, linked-task counts, and the caller’s update permission.
 - `POST /api/v1/organizations/:organizationId/projects/:projectId/milestones` — create a milestone for users with project write access; owner must be an active project member and due date must be on or after start date.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/milestones/:milestoneId` — edit milestone fields with `expectedVersion`; validates owner/dates and returns `409 VERSION_CONFLICT` for stale edits.

@@ -1410,6 +1410,157 @@ describe("authentication and organization authorization", () => {
         .set("authorization", `Bearer ${memberAccessToken}`);
       expect(launchMilestoneDeleted.status).toBe(200);
 
+      const candidate = await prisma.user.create({
+        data: {
+          email: `candidate-${suffix}@example.test`,
+          name: "Candidate Member",
+          passwordHash,
+        },
+      });
+      await prisma.membership.create({
+        data: {
+          organizationId: orgA.id,
+          userId: candidate.id,
+          role: OrganizationRole.TEAM_MEMBER,
+          status: MembershipStatus.ACTIVE,
+        },
+      });
+
+      const membershipsBeforeAdd = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/memberships`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(membershipsBeforeAdd.status).toBe(200);
+      expect(membershipsBeforeAdd.body.data.canManage).toBe(false);
+      expect(membershipsBeforeAdd.body.data.eligibleMembers).toContainEqual(
+        expect.objectContaining({
+          id: candidate.id,
+          name: "Candidate Member",
+          role: "TEAM_MEMBER",
+        }),
+      );
+
+      const contributorAddProjectMember = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/members`)
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ userId: candidate.id, accessRole: "CONTRIBUTOR" });
+      expect(contributorAddProjectMember.status).toBe(403);
+
+      const contributorPatchProject = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/projects/${projectId}`)
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ name: "Contributor rename", expectedVersion: 1 });
+      expect(contributorPatchProject.status).toBe(403);
+
+      const ownerAddsProjectMember = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/members`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ userId: candidate.id, accessRole: "CONTRIBUTOR" });
+      expect(ownerAddsProjectMember.status).toBe(201);
+      expect(ownerAddsProjectMember.body.data.membership).toMatchObject({
+        userId: candidate.id,
+        accessRole: "CONTRIBUTOR",
+        organizationRole: "TEAM_MEMBER",
+        user: { id: candidate.id, name: "Candidate Member" },
+      });
+
+      const duplicateProjectMember = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/members`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ userId: candidate.id, accessRole: "VIEWER" });
+      expect(duplicateProjectMember.status).toBe(409);
+      expect(duplicateProjectMember.body.error.code).toBe(
+        "PROJECT_MEMBER_ALREADY_EXISTS",
+      );
+
+      const invalidProjectEditDates = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/projects/${projectId}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ dueDate: "2026-12-03", expectedVersion: 1 });
+      expect(invalidProjectEditDates.status).toBe(400);
+      expect(invalidProjectEditDates.body.error.code).toBe(
+        "INVALID_PROJECT_DATES",
+      );
+
+      const projectUpdatedByOwner = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/projects/${projectId}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Tenant-owned project renamed",
+          status: "ACTIVE",
+          dueDate: "2026-12-28",
+          expectedVersion: 1,
+        });
+      expect(projectUpdatedByOwner.status).toBe(200);
+      expect(projectUpdatedByOwner.body.data.project).toMatchObject({
+        id: projectId,
+        name: "Tenant-owned project renamed",
+        status: "ACTIVE",
+        dueDate: "2026-12-28T00:00:00.000Z",
+        version: 2,
+        canManage: true,
+      });
+
+      const staleProjectUpdate = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/projects/${projectId}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ name: "Stale project rename", expectedVersion: 1 });
+      expect(staleProjectUpdate.status).toBe(409);
+      expect(staleProjectUpdate.body.error).toMatchObject({
+        code: "VERSION_CONFLICT",
+        currentVersion: 2,
+      });
+
+      const ownerChangesCandidateRole = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/members/${candidate.id}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ accessRole: "VIEWER" });
+      expect(ownerChangesCandidateRole.status).toBe(200);
+      expect(ownerChangesCandidateRole.body.data.membership.accessRole).toBe(
+        "VIEWER",
+      );
+
+      const selfProjectRoleChange = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/members/${owner.id}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ accessRole: "CONTRIBUTOR" });
+      expect(selfProjectRoleChange.status).toBe(400);
+      expect(selfProjectRoleChange.body.error.code).toBe(
+        "SELF_PROJECT_MEMBERSHIP_CHANGE",
+      );
+
+      const ownerRemovesCandidate = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/members/${candidate.id}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(ownerRemovesCandidate.status).toBe(200);
+
+      const removedCandidateDeleteAgain = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/members/${candidate.id}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(removedCandidateDeleteAgain.status).toBe(404);
+
+      await prisma.projectMembership.deleteMany({
+        where: { userId: candidate.id },
+      });
+      await prisma.membership.delete({
+        where: {
+          userId_organizationId: {
+            userId: candidate.id,
+            organizationId: orgA.id,
+          },
+        },
+      });
+      await prisma.user.delete({ where: { id: candidate.id } });
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);

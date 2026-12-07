@@ -64,6 +64,31 @@ export interface ProjectRecord {
   totalTasks: number;
   completedTasks: number;
   progress: number;
+  canManage: boolean;
+}
+
+export interface ProjectUpdateInput {
+  name?: string;
+  description?: string | null;
+  status?: string;
+  startDate?: string | null;
+  dueDate?: string | null;
+}
+
+export interface ProjectMembershipRecord {
+  userId: string;
+  accessRole: string;
+  createdAt: string;
+  organizationRole: string;
+  status: string;
+  user: { id: string; name: string; email: string };
+}
+
+export interface EligibleProjectMember {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
 }
 
 export type CreatedProject = Pick<
@@ -613,6 +638,62 @@ export const api = {
   ) {
     return request<{ deleted: boolean; id: string }>(
       `/organizations/${organizationId}/projects/${projectId}/milestones/${milestoneId}`,
+      { token, method: "DELETE" },
+    );
+  },
+  updateProject(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    data: ProjectUpdateInput,
+    expectedVersion: number,
+  ) {
+    return request<{ project: ProjectRecord }>(
+      `/organizations/${organizationId}/projects/${projectId}`,
+      { token, method: "PATCH", body: { ...data, expectedVersion } },
+    );
+  },
+  projectMemberships(token: string, organizationId: string, projectId: string) {
+    return request<{
+      memberships: ProjectMembershipRecord[];
+      eligibleMembers: EligibleProjectMember[];
+      canManage: boolean;
+    }>(`/organizations/${organizationId}/projects/${projectId}/memberships`, {
+      token,
+    });
+  },
+  addProjectMember(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    userId: string,
+    accessRole: string,
+  ) {
+    return request<{ membership: ProjectMembershipRecord }>(
+      `/organizations/${organizationId}/projects/${projectId}/members`,
+      { token, method: "POST", body: { userId, accessRole } },
+    );
+  },
+  updateProjectMember(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    userId: string,
+    accessRole: string,
+  ) {
+    return request<{ membership: ProjectMembershipRecord }>(
+      `/organizations/${organizationId}/projects/${projectId}/members/${userId}`,
+      { token, method: "PATCH", body: { accessRole } },
+    );
+  },
+  removeProjectMember(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    userId: string,
+  ) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/projects/${projectId}/members/${userId}`,
       { token, method: "DELETE" },
     );
   },

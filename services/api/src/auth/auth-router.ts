@@ -377,6 +377,22 @@ organizationRouter.get(
       orderBy: { updatedAt: "desc" },
     });
     const projectIds = projects.map((project) => project.id);
+    const managedProjectIds = new Set(
+      (
+        await prisma.projectMembership.findMany({
+          where: {
+            organizationId,
+            userId: auth.userId,
+            projectId: { in: projectIds },
+            accessRole: "MANAGER",
+          },
+          select: { projectId: true },
+        })
+      ).map(({ projectId }) => projectId),
+    );
+    const canManageAllProjects =
+      auth.organizationRole === OrganizationRole.OWNER ||
+      auth.organizationRole === OrganizationRole.PROJECT_MANAGER;
     const taskGroups = projectIds.length
       ? await prisma.task.groupBy({
           by: ["projectId", "status"],
@@ -411,6 +427,8 @@ organizationRouter.get(
             progress: totalTasks
               ? Math.round((completedTasks / totalTasks) * 100)
               : 0,
+            canManage:
+              canManageAllProjects || managedProjectIds.has(project.id),
           };
         }),
       },

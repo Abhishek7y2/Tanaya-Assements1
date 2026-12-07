@@ -4,6 +4,7 @@ import {
   MilestoneStatus,
   OrganizationRole,
   ProjectAccessRole,
+  ProjectStatus,
   TaskPriority,
   TaskStatus,
 } from "@prisma/client";
@@ -635,6 +636,150 @@ function sendMilestoneNotFound(res: Response) {
   });
 }
 
+async function projectAdminAccess(
+  auth: AuthContext,
+  organizationId: string,
+  projectId: string,
+): Promise<"allowed" | "not-found" | "forbidden"> {
+  const project = await prisma.project.findFirst({
+    where: { id: projectId, organizationId },
+    select: { id: true },
+  });
+  if (!project) return "not-found";
+  if (
+    auth.organizationRole === OrganizationRole.OWNER ||
+    auth.organizationRole === OrganizationRole.PROJECT_MANAGER
+  )
+    return "allowed";
+  if (auth.organizationRole === OrganizationRole.AUDITOR) return "forbidden";
+
+  const membership = await prisma.projectMembership.findUnique({
+    where: { projectId_userId: { projectId, userId: auth.userId } },
+    select: { accessRole: true },
+  });
+  if (!membership) return "not-found";
+  return membership.accessRole === ProjectAccessRole.MANAGER
+    ? "allowed"
+    : "forbidden";
+}
+
+interface ProjectPayload {
+  name?: string;
+  description?: string | null;
+  status?: ProjectStatus;
+  startDate?: Date | null;
+  dueDate?: Date | null;
+  expectedVersion?: number;
+}
+
+function parseProjectPayload(value: unknown): ProjectPayload | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return null;
+  const payload = value as Record<string, unknown>;
+  const allowedFields = [
+    "name",
+    "description",
+    "status",
+    "startDate",
+    "dueDate",
+    "expectedVersion",
+  ];
+  if (Object.keys(payload).some((field) => !allowedFields.includes(field)))
+    return null;
+
+  const parsed: ProjectPayload = {};
+  if ("name" in payload) {
+    if (typeof payload.name !== "string") return null;
+    const name = payload.name.trim();
+    if (!name || name.length > 120) return null;
+    parsed.name = name;
+  }
+  if ("description" in payload) {
+    if (payload.description === null || payload.description === "") {
+      parsed.description = null;
+    } else if (typeof payload.description === "string") {
+      const description = payload.description.trim();
+      if (description.length > 2000) return null;
+      parsed.description = description || null;
+    } else {
+      return null;
+    }
+  }
+  if ("status" in payload) {
+    const status = Object.values(ProjectStatus).find(
+      (candidate) => candidate === payload.status,
+    );
+    if (!status) return null;
+    parsed.status = status;
+  }
+  if ("startDate" in payload) {
+    const startDate = parseDateOnly(payload.startDate);
+    if (startDate === undefined) return null;
+    parsed.startDate = startDate;
+  }
+  if ("dueDate" in payload) {
+    const dueDate = parseDateOnly(payload.dueDate);
+    if (dueDate === undefined) return null;
+    parsed.dueDate = dueDate;
+  }
+  const expectedVersion = payload.expectedVersion;
+  if (
+    typeof expectedVersion !== "number" ||
+    !Number.isSafeInteger(expectedVersion) ||
+    expectedVersion < 1
+  )
+    return null;
+  parsed.expectedVersion = expectedVersion;
+  if (
+    !("name" in payload) &&
+    !("description" in payload) &&
+    !("status" in payload) &&
+    !("startDate" in payload) &&
+    !("dueDate" in payload)
+  )
+    return null;
+  return parsed;
+}
+
+function parseProjectAccessRole(value: unknown): ProjectAccessRole | undefined {
+  return Object.values(ProjectAccessRole).find(
+    (candidate) => candidate === value,
+  );
+}
+
+function shapeProjectMembership(membership: {
+  userId: string;
+  accessRole: ProjectAccessRole;
+  createdAt: Date;
+  member: {
+    role: OrganizationRole;
+    status: MembershipStatus;
+    user: { id: string; name: string; email: string };
+  };
+}) {
+  return {
+    userId: membership.userId,
+    accessRole: membership.accessRole,
+    createdAt: membership.createdAt,
+    organizationRole: membership.member.role,
+    status: membership.member.status,
+    user: membership.member.user,
+  };
+}
+
+const projectMembershipSelect = {
+  userId: true,
+  accessRole: true,
+  createdAt: true,
+  member: {
+    select: {
+      role: true,
+      status: true,
+      user: { select: { id: true, name: true, email: true } },
+    },
+  },
+} as const;
+
 class BulkTaskUpdateError extends Error {
   constructor(
     readonly kind: "not-found" | "conflict",
@@ -832,6 +977,530 @@ taskRouter.get(
             ...member.user,
             accessRole,
           })),
+      },
+    });
+  },
+);
+
+taskRouter.get(
+  "/:organizationId/projects/:projectId/memberships",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const canManage =
+      (await projectAdminAccess(auth, organizationId, projectId)) === "allowed";
+    const memberships = await prisma.projectMembership.findMany({
+      where: { organizationId, projectId },
+      orderBy: { createdAt: "asc" },
+      select: projectMembershipSelect,
+    });
+    const currentMemberIds = memberships.map(({ userId }) => userId);
+    const eligibleMemberships = await prisma.membership.findMany({
+      where: {
+        organizationId,
+        status: MembershipStatus.ACTIVE,
+        userId: { notIn: currentMemberIds },
+      },
+      orderBy: { user: { name: "asc" } },
+      select: {
+        role: true,
+        user: { select: { id: true, name: true, email: true } },
+      },
+    });
+    res.status(200).json({
+      data: {
+        memberships: memberships.map(shapeProjectMembership),
+        eligibleMembers: eligibleMemberships.map(({ role, user }) => ({
+          ...user,
+          role,
+        })),
+        canManage,
+      },
+    });
+  },
+);
+
+taskRouter.post(
+  "/:organizationId/projects/:projectId/members",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAdminAccess(auth, organizationId, projectId);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const bodyValue: unknown = req.body;
+    if (
+      typeof bodyValue !== "object" ||
+      bodyValue === null ||
+      Array.isArray(bodyValue)
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "A project member payload is required.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const body = bodyValue as Record<string, unknown>;
+    const accessRole = parseProjectAccessRole(body.accessRole);
+    const userId =
+      typeof body.userId === "string" && body.userId.trim()
+        ? body.userId.trim()
+        : undefined;
+    if (
+      Object.keys(body).some(
+        (field) => !["userId", "accessRole"].includes(field),
+      ) ||
+      !userId ||
+      !accessRole
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Provide userId and a valid project accessRole.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const orgMembership = await tx.membership.findFirst({
+        where: {
+          organizationId,
+          userId,
+          status: MembershipStatus.ACTIVE,
+        },
+        select: { id: true },
+      });
+      if (!orgMembership) return { kind: "invalid-member" as const };
+
+      const existing = await tx.projectMembership.findUnique({
+        where: { projectId_userId: { projectId, userId } },
+        select: { id: true },
+      });
+      if (existing) return { kind: "exists" as const };
+
+      const membership = await tx.projectMembership.create({
+        data: { organizationId, projectId, userId, accessRole },
+        select: projectMembershipSelect,
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          action: ActivityAction.PROJECT_UPDATED,
+          details: { memberAdded: userId, accessRole },
+        },
+      });
+      return { kind: "created" as const, membership };
+    });
+
+    if (result.kind === "invalid-member") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_PROJECT_MEMBER",
+          message: "The user must be an active member of this organization.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "exists") {
+      res.status(409).json({
+        error: {
+          code: "PROJECT_MEMBER_ALREADY_EXISTS",
+          message: "This user is already a member of the project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(201).json({
+      data: { membership: shapeProjectMembership(result.membership) },
+    });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/members/:userId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const userId = param(req, "userId");
+    const access = await projectAdminAccess(auth, organizationId, projectId);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    if (userId === auth.userId) {
+      res.status(400).json({
+        error: {
+          code: "SELF_PROJECT_MEMBERSHIP_CHANGE",
+          message: "You cannot change your own project role.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const bodyValue: unknown = req.body;
+    const accessRole =
+      typeof bodyValue === "object" && bodyValue !== null
+        ? parseProjectAccessRole(
+            (bodyValue as Record<string, unknown>).accessRole,
+          )
+        : undefined;
+    if (
+      !accessRole ||
+      typeof bodyValue !== "object" ||
+      bodyValue === null ||
+      Object.keys(bodyValue as Record<string, unknown>).some(
+        (field) => field !== "accessRole",
+      )
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "Provide a valid project accessRole.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.projectMembership.findFirst({
+        where: { organizationId, projectId, userId },
+        select: { id: true, accessRole: true },
+      });
+      if (!current) return { kind: "not-found" as const };
+      const membership = await tx.projectMembership.update({
+        where: { projectId_userId: { projectId, userId } },
+        data: { accessRole },
+        select: projectMembershipSelect,
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          action: ActivityAction.PROJECT_UPDATED,
+          details: {
+            memberRoleChanged: {
+              userId,
+              from: current.accessRole,
+              to: accessRole,
+            },
+          },
+        },
+      });
+      return { kind: "updated" as const, membership };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "PROJECT_MEMBER_NOT_FOUND",
+          message: "This user is not a member of the project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({
+      data: { membership: shapeProjectMembership(result.membership) },
+    });
+  },
+);
+
+taskRouter.delete(
+  "/:organizationId/projects/:projectId/members/:userId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const userId = param(req, "userId");
+    const access = await projectAdminAccess(auth, organizationId, projectId);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    if (userId === auth.userId) {
+      res.status(400).json({
+        error: {
+          code: "SELF_PROJECT_MEMBERSHIP_CHANGE",
+          message: "You cannot remove yourself from this project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.projectMembership.findFirst({
+        where: { organizationId, projectId, userId },
+        select: { id: true },
+      });
+      if (!current) return { kind: "not-found" as const };
+      await tx.projectMembership.delete({
+        where: { projectId_userId: { projectId, userId } },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          action: ActivityAction.PROJECT_UPDATED,
+          details: { memberRemoved: userId },
+        },
+      });
+      return { kind: "deleted" as const };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "PROJECT_MEMBER_NOT_FOUND",
+          message: "This user is not a member of the project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({ data: { deleted: true, id: userId } });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const access = await projectAdminAccess(auth, organizationId, projectId);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const payload = parseProjectPayload(req.body);
+    if (!payload || payload.expectedVersion === undefined) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide editable project fields and a positive expectedVersion.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const expectedVersion = payload.expectedVersion;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.project.findFirst({
+        where: { id: projectId, organizationId },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          status: true,
+          startDate: true,
+          dueDate: true,
+          version: true,
+        },
+      });
+      if (!current) return { kind: "not-found" as const };
+      if (current.version !== expectedVersion)
+        return {
+          kind: "conflict" as const,
+          currentVersion: current.version,
+        };
+
+      const nextStartDate =
+        payload.startDate !== undefined ? payload.startDate : current.startDate;
+      const nextDueDate =
+        payload.dueDate !== undefined ? payload.dueDate : current.dueDate;
+      if (
+        nextStartDate &&
+        nextDueDate &&
+        nextStartDate.getTime() > nextDueDate.getTime()
+      )
+        return { kind: "invalid-dates" as const };
+
+      const changes: Record<
+        string,
+        { from: string | null; to: string | null }
+      > = {};
+      const updateData: {
+        name?: string;
+        description?: string | null;
+        status?: ProjectStatus;
+        startDate?: Date | null;
+        dueDate?: Date | null;
+        version: { increment: number };
+      } = { version: { increment: 1 } };
+
+      if (payload.name !== undefined && payload.name !== current.name) {
+        updateData.name = payload.name;
+        changes.name = { from: current.name, to: payload.name };
+      }
+      if (
+        payload.description !== undefined &&
+        payload.description !== current.description
+      ) {
+        updateData.description = payload.description;
+        changes.description = {
+          from: current.description,
+          to: payload.description,
+        };
+      }
+      if (payload.status !== undefined && payload.status !== current.status) {
+        updateData.status = payload.status;
+        changes.status = { from: current.status, to: payload.status };
+      }
+      if (
+        payload.startDate !== undefined &&
+        (payload.startDate?.getTime() ?? null) !==
+          (current.startDate?.getTime() ?? null)
+      ) {
+        updateData.startDate = payload.startDate;
+        changes.startDate = {
+          from: current.startDate?.toISOString() ?? null,
+          to: payload.startDate?.toISOString() ?? null,
+        };
+      }
+      if (
+        payload.dueDate !== undefined &&
+        (payload.dueDate?.getTime() ?? null) !==
+          (current.dueDate?.getTime() ?? null)
+      ) {
+        updateData.dueDate = payload.dueDate;
+        changes.dueDate = {
+          from: current.dueDate?.toISOString() ?? null,
+          to: payload.dueDate?.toISOString() ?? null,
+        };
+      }
+
+      if (Object.keys(changes).length === 0)
+        return { kind: "unchanged" as const, version: current.version };
+
+      const updated = await tx.project.updateMany({
+        where: { id: projectId, organizationId, version: expectedVersion },
+        data: updateData,
+      });
+      if (updated.count !== 1) {
+        const latest = await tx.project.findFirst({
+          where: { id: projectId, organizationId },
+          select: { version: true },
+        });
+        return {
+          kind: "conflict" as const,
+          currentVersion: latest?.version,
+        };
+      }
+
+      const project = await tx.project.findFirstOrThrow({
+        where: { id: projectId, organizationId },
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          status: true,
+          startDate: true,
+          dueDate: true,
+          version: true,
+          createdAt: true,
+          updatedAt: true,
+          createdBy: { select: { name: true } },
+          tasks: { select: { status: true } },
+        },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          action: ActivityAction.PROJECT_UPDATED,
+          details: { changes, version: project.version },
+        },
+      });
+      return { kind: "updated" as const, project };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "PROJECT_NOT_FOUND",
+          message: "The requested project was not found.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "conflict") {
+      res.status(409).json({
+        error: {
+          code: "VERSION_CONFLICT",
+          message:
+            "The project changed since it was loaded. Refresh and retry with the latest version.",
+          currentVersion: result.currentVersion,
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "invalid-dates") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_PROJECT_DATES",
+          message: "The due date must be on or after the start date.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "unchanged") {
+      res.status(200).json({
+        data: { project: { id: projectId, version: result.version } },
+      });
+      return;
+    }
+    const completedTasks = result.project.tasks.filter(
+      (task) => task.status === TaskStatus.DONE,
+    ).length;
+    res.status(200).json({
+      data: {
+        project: {
+          id: result.project.id,
+          name: result.project.name,
+          description: result.project.description,
+          status: result.project.status,
+          startDate: result.project.startDate,
+          dueDate: result.project.dueDate,
+          version: result.project.version,
+          createdAt: result.project.createdAt,
+          updatedAt: result.project.updatedAt,
+          ownerName: result.project.createdBy.name,
+          totalTasks: result.project.tasks.length,
+          completedTasks,
+          progress: result.project.tasks.length
+            ? Math.round((completedTasks / result.project.tasks.length) * 100)
+            : 0,
+          canManage: true,
+        },
       },
     });
   },

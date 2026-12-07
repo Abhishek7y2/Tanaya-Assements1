@@ -20,8 +20,10 @@ import {
   type Milestone,
   type MilestoneInput,
   type Organization,
+  type ProjectMembershipRecord,
   type ProjectRecord,
   type ProjectTaskMember,
+  type ProjectUpdateInput,
   type MyTasksData,
   type RecentTask,
   type CreateSubtaskInput,
@@ -416,6 +418,11 @@ function Dashboard({
   onCreateMilestone,
   onUpdateMilestone,
   onDeleteMilestone,
+  onUpdateProject,
+  onLoadProjectMemberships,
+  onAddProjectMember,
+  onUpdateProjectMember,
+  onRemoveProjectMember,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -508,6 +515,31 @@ function Dashboard({
     data: MilestoneInput,
   ) => Promise<void>;
   onDeleteMilestone: (milestone: Milestone) => Promise<void>;
+  onUpdateProject: (
+    project: ProjectRecord,
+    data: ProjectUpdateInput,
+  ) => Promise<void>;
+  onLoadProjectMemberships: (projectId: string) => Promise<{
+    memberships: ProjectMembershipRecord[];
+    eligibleMembers: {
+      id: string;
+      name: string;
+      email: string;
+      role: string;
+    }[];
+    canManage: boolean;
+  }>;
+  onAddProjectMember: (
+    projectId: string,
+    userId: string,
+    accessRole: string,
+  ) => Promise<void>;
+  onUpdateProjectMember: (
+    projectId: string,
+    userId: string,
+    accessRole: string,
+  ) => Promise<void>;
+  onRemoveProjectMember: (projectId: string, userId: string) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -607,10 +639,34 @@ function Dashboard({
   const [milestoneError, setMilestoneError] = useState("");
   const [deletingMilestoneId, setDeletingMilestoneId] = useState("");
   const [showProjectForm, setShowProjectForm] = useState(false);
+  const [editingProject, setEditingProject] = useState<ProjectRecord | null>(
+    null,
+  );
   const [projectName, setProjectName] = useState("");
   const [projectDescription, setProjectDescription] = useState("");
+  const [projectStatus, setProjectStatus] = useState("PLANNING");
   const [projectStartDate, setProjectStartDate] = useState("");
   const [projectDueDate, setProjectDueDate] = useState("");
+  const [projectNotice, setProjectNotice] = useState("");
+  const [membersProject, setMembersProject] = useState<ProjectRecord | null>(
+    null,
+  );
+  const [projectMemberships, setProjectMemberships] = useState<
+    ProjectMembershipRecord[]
+  >([]);
+  const [eligibleProjectMembers, setEligibleProjectMembers] = useState<
+    { id: string; name: string; email: string; role: string }[]
+  >([]);
+  const [projectMembershipsCanManage, setProjectMembershipsCanManage] =
+    useState(false);
+  const [projectMembershipsLoading, setProjectMembershipsLoading] =
+    useState(false);
+  const [projectMembershipsError, setProjectMembershipsError] = useState("");
+  const [addMemberUserId, setAddMemberUserId] = useState("");
+  const [addMemberRole, setAddMemberRole] = useState("CONTRIBUTOR");
+  const [memberActionUserId, setMemberActionUserId] = useState("");
+  const [memberError, setMemberError] = useState("");
+  const [memberNotice, setMemberNotice] = useState("");
   const [projectStatusFilter, setProjectStatusFilter] = useState("ALL");
   const [taskListFilter, setTaskListFilter] = useState("ALL");
   const [boardPriorityFilter, setBoardPriorityFilter] = useState("ALL");
@@ -1265,30 +1321,192 @@ function Dashboard({
     }
   }
 
+  function resetProjectForm() {
+    setEditingProject(null);
+    setProjectName("");
+    setProjectDescription("");
+    setProjectStatus("PLANNING");
+    setProjectStartDate("");
+    setProjectDueDate("");
+    setProjectError("");
+  }
+
+  function openNewProject() {
+    resetProjectForm();
+    setProjectNotice("");
+    setShowProjectForm(true);
+  }
+
+  function openEditProject(project: ProjectRecord) {
+    setEditingProject(project);
+    setProjectName(project.name);
+    setProjectDescription(project.description ?? "");
+    setProjectStatus(project.status);
+    setProjectStartDate(project.startDate?.slice(0, 10) ?? "");
+    setProjectDueDate(project.dueDate?.slice(0, 10) ?? "");
+    setProjectError("");
+    setProjectNotice("");
+    setShowProjectForm(true);
+  }
+
   async function submitProject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setProjectSubmitting(true);
     setProjectError("");
+    if (
+      projectStartDate &&
+      projectDueDate &&
+      projectDueDate < projectStartDate
+    ) {
+      setProjectError("Due date must be on or after the start date.");
+      setProjectSubmitting(false);
+      return;
+    }
     try {
-      await onCreateProject({
-        name: projectName,
-        description: projectDescription || undefined,
-        startDate: projectStartDate || undefined,
-        dueDate: projectDueDate || undefined,
-      });
-      setProjectName("");
-      setProjectDescription("");
-      setProjectStartDate("");
-      setProjectDueDate("");
+      if (editingProject) {
+        await onUpdateProject(editingProject, {
+          name: projectName.trim(),
+          description: projectDescription.trim() || null,
+          status: projectStatus,
+          startDate: projectStartDate || null,
+          dueDate: projectDueDate || null,
+        });
+      } else {
+        await onCreateProject({
+          name: projectName.trim(),
+          description: projectDescription.trim() || undefined,
+          startDate: projectStartDate || undefined,
+          dueDate: projectDueDate || undefined,
+        });
+      }
+      resetProjectForm();
       setShowProjectForm(false);
     } catch (cause) {
-      setProjectError(
-        cause instanceof Error
-          ? cause.message
-          : "Project could not be created.",
-      );
+      if (cause instanceof ApiError && cause.status === 409) {
+        resetProjectForm();
+        setShowProjectForm(false);
+        setProjectNotice(
+          "This project changed elsewhere. The latest version has been loaded; your draft was not saved.",
+        );
+      } else {
+        setProjectError(
+          cause instanceof Error
+            ? cause.message
+            : editingProject
+              ? "Project could not be updated."
+              : "Project could not be created.",
+        );
+      }
     } finally {
       setProjectSubmitting(false);
+    }
+  }
+
+  async function loadProjectMembershipsFor(project: ProjectRecord) {
+    setProjectMembershipsLoading(true);
+    setProjectMembershipsError("");
+    try {
+      const response = await onLoadProjectMemberships(project.id);
+      setProjectMemberships(response.memberships);
+      setEligibleProjectMembers(response.eligibleMembers);
+      setProjectMembershipsCanManage(response.canManage);
+    } catch (cause) {
+      setProjectMemberships([]);
+      setEligibleProjectMembers([]);
+      setProjectMembershipsCanManage(false);
+      setProjectMembershipsError(
+        cause instanceof Error
+          ? cause.message
+          : "Project members could not be loaded.",
+      );
+    } finally {
+      setProjectMembershipsLoading(false);
+    }
+  }
+
+  async function openProjectMembers(project: ProjectRecord) {
+    setMembersProject(project);
+    setAddMemberUserId("");
+    setAddMemberRole("CONTRIBUTOR");
+    setMemberError("");
+    setMemberNotice("");
+    await loadProjectMembershipsFor(project);
+  }
+
+  async function addSelectedProjectMember() {
+    if (!membersProject || !addMemberUserId) return;
+    setMemberActionUserId(addMemberUserId);
+    setMemberError("");
+    setMemberNotice("");
+    try {
+      await onAddProjectMember(
+        membersProject.id,
+        addMemberUserId,
+        addMemberRole,
+      );
+      await loadProjectMembershipsFor(membersProject);
+      setAddMemberUserId("");
+      setAddMemberRole("CONTRIBUTOR");
+      setMemberNotice("Project member added.");
+    } catch (cause) {
+      setMemberError(
+        cause instanceof Error
+          ? cause.message
+          : "Project member could not be added.",
+      );
+    } finally {
+      setMemberActionUserId("");
+    }
+  }
+
+  async function changeProjectMemberRole(
+    membership: ProjectMembershipRecord,
+    accessRole: string,
+  ) {
+    if (!membersProject) return;
+    setMemberActionUserId(membership.userId);
+    setMemberError("");
+    setMemberNotice("");
+    try {
+      await onUpdateProjectMember(
+        membersProject.id,
+        membership.userId,
+        accessRole,
+      );
+      await loadProjectMembershipsFor(membersProject);
+      setMemberNotice("Project role updated.");
+    } catch (cause) {
+      setMemberError(
+        cause instanceof Error
+          ? cause.message
+          : "Project role could not be updated.",
+      );
+    } finally {
+      setMemberActionUserId("");
+    }
+  }
+
+  async function removeSelectedProjectMember(
+    membership: ProjectMembershipRecord,
+  ) {
+    if (!membersProject) return;
+    if (!window.confirm(`Remove ${membership.user.name} from this project?`))
+      return;
+    setMemberActionUserId(membership.userId);
+    setMemberError("");
+    setMemberNotice("");
+    try {
+      await onRemoveProjectMember(membersProject.id, membership.userId);
+      await loadProjectMembershipsFor(membersProject);
+      setMemberNotice("Project member removed.");
+    } catch (cause) {
+      setMemberError(
+        cause instanceof Error
+          ? cause.message
+          : "Project member could not be removed.",
+      );
+    } finally {
+      setMemberActionUserId("");
     }
   }
 
@@ -2259,7 +2477,7 @@ function Dashboard({
                 {canCreateProject && (
                   <button
                     className="button button-primary"
-                    onClick={() => setShowProjectForm(true)}
+                    onClick={openNewProject}
                     type="button"
                   >
                     <span aria-hidden="true">＋</span> New project
@@ -2958,6 +3176,11 @@ function Dashboard({
               </section>
 
               <section className="panel portfolio-panel">
+                {projectNotice && (
+                  <p className="task-detail-notice" role="status">
+                    {projectNotice}
+                  </p>
+                )}
                 <div className="panel-heading portfolio-heading">
                   <div>
                     <h2>All projects</h2>
@@ -3003,6 +3226,7 @@ function Dashboard({
                           <th>Timeline</th>
                           <th>Progress</th>
                           <th>Status</th>
+                          <th>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -3052,6 +3276,28 @@ function Dashboard({
                               >
                                 {statusLabel(project.status)}
                               </span>
+                            </td>
+                            <td>
+                              <div className="project-row-actions">
+                                {project.canManage && (
+                                  <button
+                                    className="button button-secondary project-action-button"
+                                    onClick={() => openEditProject(project)}
+                                    type="button"
+                                  >
+                                    Edit
+                                  </button>
+                                )}
+                                <button
+                                  className="button button-secondary project-action-button"
+                                  onClick={() =>
+                                    void openProjectMembers(project)
+                                  }
+                                  type="button"
+                                >
+                                  Members
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         ))}
@@ -4295,13 +4541,22 @@ function Dashboard({
             <div className="modal-heading">
               <div>
                 <span className="login-eyebrow">PROJECT PORTFOLIO</span>
-                <h2 id="create-project-heading">Create a project</h2>
-                <p>Set up a project for your organization workspace.</p>
+                <h2 id="create-project-heading">
+                  {editingProject ? "Edit project" : "Create a project"}
+                </h2>
+                <p>
+                  {editingProject
+                    ? "Update project details, status, and timeline."
+                    : "Set up a project for your organization workspace."}
+                </p>
               </div>
               <button
                 aria-label="Close dialog"
                 className="modal-close"
-                onClick={() => setShowProjectForm(false)}
+                onClick={() => {
+                  setShowProjectForm(false);
+                  resetProjectForm();
+                }}
                 type="button"
               >
                 ×
@@ -4328,6 +4583,22 @@ function Dashboard({
                 rows={3}
                 value={projectDescription}
               />
+              {editingProject && (
+                <>
+                  <label htmlFor="project-status">Status</label>
+                  <select
+                    id="project-status"
+                    onChange={(event) => setProjectStatus(event.target.value)}
+                    value={projectStatus}
+                  >
+                    <option value="PLANNING">Planning</option>
+                    <option value="ACTIVE">Active</option>
+                    <option value="ON_HOLD">On hold</option>
+                    <option value="COMPLETED">Completed</option>
+                    <option value="ARCHIVED">Archived</option>
+                  </select>
+                </>
+              )}
               <div className="form-row">
                 <div>
                   <label htmlFor="project-start">
@@ -4362,13 +4633,17 @@ function Dashboard({
                 </p>
               )}
               <p className="form-note">
-                You’ll be added as the project manager. Project visibility
-                follows organization and project membership permissions.
+                {editingProject
+                  ? "Project visibility follows organization and project membership permissions."
+                  : "You’ll be added as the project manager. Project visibility follows organization and project membership permissions."}
               </p>
               <div className="modal-actions">
                 <button
                   className="button button-secondary"
-                  onClick={() => setShowProjectForm(false)}
+                  onClick={() => {
+                    setShowProjectForm(false);
+                    resetProjectForm();
+                  }}
                   type="button"
                 >
                   Cancel
@@ -4378,10 +4653,210 @@ function Dashboard({
                   disabled={projectSubmitting}
                   type="submit"
                 >
-                  {projectSubmitting ? "Creating…" : "Create project"}
+                  {projectSubmitting
+                    ? editingProject
+                      ? "Saving…"
+                      : "Creating…"
+                    : editingProject
+                      ? "Save project"
+                      : "Create project"}
                 </button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {membersProject && (
+        <div className="modal-backdrop">
+          <section
+            aria-labelledby="project-members-heading"
+            aria-modal="true"
+            className="task-modal project-members-modal"
+            role="dialog"
+          >
+            <div className="modal-heading">
+              <div>
+                <span className="login-eyebrow">PROJECT MEMBERS</span>
+                <h2 id="project-members-heading">{membersProject.name}</h2>
+                <p>
+                  {projectMembershipsCanManage
+                    ? "Add members and adjust project access roles."
+                    : "You can view project access, but you cannot change members."}
+                </p>
+              </div>
+              <button
+                aria-label="Close project members"
+                className="modal-close"
+                onClick={() => setMembersProject(null)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+
+            {memberNotice && (
+              <p className="task-detail-notice" role="status">
+                {memberNotice}
+              </p>
+            )}
+            {memberError && (
+              <p className="form-error" role="alert">
+                {memberError}
+              </p>
+            )}
+
+            {projectMembershipsLoading ? (
+              <div className="task-detail-message" role="status">
+                Loading project members…
+              </div>
+            ) : projectMembershipsError ? (
+              <div className="task-detail-message" role="alert">
+                <p>{projectMembershipsError}</p>
+                <button
+                  className="button button-secondary"
+                  onClick={() => void loadProjectMembershipsFor(membersProject)}
+                  type="button"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <>
+                {projectMembershipsCanManage && (
+                  <div className="task-form project-member-add-form">
+                    <div className="form-row">
+                      <div>
+                        <label htmlFor="add-project-member-user">
+                          Organization member
+                        </label>
+                        <select
+                          id="add-project-member-user"
+                          onChange={(event) =>
+                            setAddMemberUserId(event.target.value)
+                          }
+                          value={addMemberUserId}
+                        >
+                          <option value="">
+                            {eligibleProjectMembers.length
+                              ? "Select a member"
+                              : "No other active members"}
+                          </option>
+                          {eligibleProjectMembers.map((member) => (
+                            <option key={member.id} value={member.id}>
+                              {member.name} · {displayRole(member.role)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="add-project-member-role">
+                          Project role
+                        </label>
+                        <select
+                          id="add-project-member-role"
+                          onChange={(event) =>
+                            setAddMemberRole(event.target.value)
+                          }
+                          value={addMemberRole}
+                        >
+                          <option value="MANAGER">Manager</option>
+                          <option value="CONTRIBUTOR">Contributor</option>
+                          <option value="VIEWER">Viewer</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="modal-actions">
+                      <button
+                        className="button button-primary"
+                        disabled={
+                          !addMemberUserId || Boolean(memberActionUserId)
+                        }
+                        onClick={() => void addSelectedProjectMember()}
+                        type="button"
+                      >
+                        {memberActionUserId ? "Adding…" : "Add member"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <ul className="project-members-list">
+                  {projectMemberships.map((membership) => {
+                    const isSelf = membership.userId === user.id;
+                    return (
+                      <li
+                        className="project-member-row"
+                        key={membership.userId}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="task-comment-avatar"
+                        >
+                          {initials(membership.user.name)}
+                        </span>
+                        <div className="project-member-main">
+                          <strong>
+                            {membership.user.name}
+                            {isSelf && (
+                              <span className="project-member-you">You</span>
+                            )}
+                          </strong>
+                          <small>
+                            {membership.user.email} ·{" "}
+                            {displayRole(membership.organizationRole)} ·{" "}
+                            {displayRole(membership.status)}
+                          </small>
+                        </div>
+                        {projectMembershipsCanManage && !isSelf ? (
+                          <>
+                            <label
+                              className="visually-hidden"
+                              htmlFor={`member-role-${membership.userId}`}
+                            >
+                              Project role for {membership.user.name}
+                            </label>
+                            <select
+                              disabled={
+                                memberActionUserId === membership.userId
+                              }
+                              id={`member-role-${membership.userId}`}
+                              onChange={(event) =>
+                                void changeProjectMemberRole(
+                                  membership,
+                                  event.target.value,
+                                )
+                              }
+                              value={membership.accessRole}
+                            >
+                              <option value="MANAGER">Manager</option>
+                              <option value="CONTRIBUTOR">Contributor</option>
+                              <option value="VIEWER">Viewer</option>
+                            </select>
+                            <button
+                              className="button button-secondary project-action-button is-danger"
+                              disabled={
+                                memberActionUserId === membership.userId
+                              }
+                              onClick={() =>
+                                void removeSelectedProjectMember(membership)
+                              }
+                              type="button"
+                            >
+                              Remove
+                            </button>
+                          </>
+                        ) : (
+                          <span className="status-badge slate">
+                            {displayRole(membership.accessRole)}
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </>
+            )}
           </section>
         </div>
       )}
@@ -6389,6 +6864,75 @@ export default function Home() {
     setView("milestones");
   }
 
+  async function refreshProjectsAndDashboard() {
+    const response = await api.projects(token, organizationId);
+    setProjects(response.projects);
+    await loadDashboard(token, organizationId);
+  }
+
+  async function handleUpdateProject(
+    project: ProjectRecord,
+    data: ProjectUpdateInput,
+  ) {
+    try {
+      await api.updateProject(
+        token,
+        organizationId,
+        project.id,
+        data,
+        project.version,
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await refreshProjectsAndDashboard();
+      }
+      throw cause;
+    }
+    await refreshProjectsAndDashboard();
+  }
+
+  const handleLoadProjectMemberships = useCallback(
+    async (projectId: string) => {
+      return api.projectMemberships(token, organizationId, projectId);
+    },
+    [organizationId, token],
+  );
+
+  async function handleAddProjectMember(
+    projectId: string,
+    userId: string,
+    accessRole: string,
+  ) {
+    await api.addProjectMember(
+      token,
+      organizationId,
+      projectId,
+      userId,
+      accessRole,
+    );
+    await refreshProjectsAndDashboard();
+  }
+
+  async function handleUpdateProjectMember(
+    projectId: string,
+    userId: string,
+    accessRole: string,
+  ) {
+    await api.updateProjectMember(
+      token,
+      organizationId,
+      projectId,
+      userId,
+      accessRole,
+    );
+    await refreshProjectsAndDashboard();
+  }
+
+  async function handleRemoveProjectMember(projectId: string, userId: string) {
+    await api.removeProjectMember(token, organizationId, projectId, userId);
+    await refreshProjectsAndDashboard();
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -6572,6 +7116,11 @@ export default function Home() {
         onCreateMilestone={handleCreateMilestone}
         onUpdateMilestone={handleUpdateMilestone}
         onDeleteMilestone={handleDeleteMilestone}
+        onUpdateProject={handleUpdateProject}
+        onLoadProjectMemberships={handleLoadProjectMemberships}
+        onAddProjectMember={handleAddProjectMember}
+        onUpdateProjectMember={handleUpdateProjectMember}
+        onRemoveProjectMember={handleRemoveProjectMember}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}
