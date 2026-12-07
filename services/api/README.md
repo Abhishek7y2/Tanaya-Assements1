@@ -11,6 +11,15 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `POST /api/v1/auth/logout` — revokes the session and clears its cookie.
 - `GET /api/v1/auth/me` — current authenticated user.
 - `GET /api/v1/auth/organizations` — active organization memberships for the current user.
+- `GET /api/v1/auth/invitations/validate?token=...` — validate a public organization invitation token without creating a session.
+- `POST /api/v1/auth/invitations/accept-authenticated` — accept an invitation as the signed-in user whose email matches the invitation.
+- `POST /api/v1/auth/invitations/accept` — accept an invitation by creating a new user account and authenticated session.
+- `GET /api/v1/organizations/:organizationId/members` — list organization memberships (owner/project manager/auditor).
+- `PATCH /api/v1/organizations/:organizationId/members/:userId` — change organization role and/or membership status (owner/project manager; role changes are owner-only, self/last-owner changes are protected, suspend/remove revokes sessions).
+- `GET /api/v1/organizations/:organizationId/invitations` — list invitations with lazy expiry (owner/project manager).
+- `POST /api/v1/organizations/:organizationId/invitations` — create a 7-day invitation; the one-time token is returned only in this response (email delivery is not connected yet).
+- `POST /api/v1/organizations/:organizationId/invitations/:invitationId/resend` — rotate and resend a pending/expired invitation.
+- `DELETE /api/v1/organizations/:organizationId/invitations/:invitationId` — revoke a pending invitation.
 - `GET /api/v1/organizations/:organizationId/projects` — project portfolio with owner, timeline and task progress; team members only receive projects they belong to.
 - `GET /api/v1/organizations/:organizationId/dashboard` — access-scoped dashboard KPIs, project progress, task distribution and recent activity.
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
@@ -64,7 +73,7 @@ npm run db:generate --workspace @worksphere/api
 
 Set `AUTH_ACCESS_TOKEN_SECRET` to a private random value of at least 32 bytes before running the API. For example, generate one locally with `node -e "console.log(require('node:crypto').randomBytes(48).toString('base64url'))"`; do not use the integration-test fallback in a deployed environment. Access tokens are short-lived HMAC-signed bearer tokens; refresh tokens are random, rotated per use, stored only as digests in PostgreSQL, and sent in a SameSite=Strict HttpOnly cookie (Secure in production). Login is rate limited, credential errors are generic, and auth mutations check the configured web origin. Logout revokes the database session, so existing access tokens stop working immediately.
 
-There is no public signup endpoint yet. For a local demo, create the synthetic owner/member accounts with the seed script, then log in with the shared `SEED_USER_PASSWORD`.
+There is no standalone public signup endpoint; new users join through an organization invitation (`/auth/invitations/accept`). For a local demo, create the synthetic owner/member accounts with the seed script, then log in with the shared `SEED_USER_PASSWORD`.
 
 Use a separate `worksphere_test` database for integration tests. The seed script creates synthetic users, a workspace, team, project, milestone, and task; set a strong local `SEED_USER_PASSWORD` first, then run `npm run db:seed --workspace @worksphere/api`.
 
@@ -82,4 +91,4 @@ npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```
 
-The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, one-level subtasks, threaded task comments with mentions and reactions, and attachments are implemented, with transactional activity events and optimistic concurrency. Broader subtask editing, membership-management, and invitation APIs remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.
+The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, one-level subtasks, threaded task comments with mentions and reactions, and attachments are implemented, with transactional activity events and optimistic concurrency. Broader subtask editing and email delivery for invitations remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.

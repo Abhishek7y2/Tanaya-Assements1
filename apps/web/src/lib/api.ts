@@ -21,6 +21,36 @@ export interface Organization {
   role: "OWNER" | "PROJECT_MANAGER" | "TEAM_MEMBER" | "AUDITOR";
 }
 
+export interface OrganizationMember {
+  userId: string;
+  role: string;
+  status: string;
+  joinedAt: string;
+  updatedAt: string;
+  user: { id: string; name: string; email: string; platformRole: string };
+  counts: { projects: number; teams: number };
+}
+
+export interface OrganizationInvitation {
+  id: string;
+  email: string;
+  role: string;
+  status: string;
+  expiresAt: string;
+  acceptedAt: string | null;
+  createdAt: string;
+  invitedBy: { id: string; name: string; email: string };
+  acceptedBy: { id: string; name: string; email: string } | null;
+}
+
+export interface InvitationPreview {
+  organization: { id: string; name: string };
+  email: string;
+  role: string;
+  status: string;
+  expiresAt: string;
+}
+
 export interface DashboardData {
   organization: { id: string; name: string };
   summary: {
@@ -363,6 +393,89 @@ export const api = {
   organizations(token: string) {
     return request<{ organizations: Organization[] }>("/auth/organizations", {
       token,
+    });
+  },
+  validateInvitation(token: string) {
+    return request<{ invitation: InvitationPreview; valid: boolean }>(
+      `/auth/invitations/validate?token=${encodeURIComponent(token)}`,
+    );
+  },
+  acceptInvitationAuthenticated(token: string, invitationToken: string) {
+    return request<{ organizationId: string; role: string }>(
+      "/auth/invitations/accept-authenticated",
+      { token, method: "POST", body: { token: invitationToken } },
+    );
+  },
+  acceptInvitation(invitationToken: string, name: string, password: string) {
+    return request<AuthResult>("/auth/invitations/accept", {
+      method: "POST",
+      body: { token: invitationToken, name, password },
+    });
+  },
+  organizationMembers(token: string, organizationId: string) {
+    return request<{ members: OrganizationMember[] }>(
+      `/organizations/${organizationId}/members`,
+      { token },
+    );
+  },
+  updateOrganizationMember(
+    token: string,
+    organizationId: string,
+    userId: string,
+    data: { role?: string; status?: string },
+  ) {
+    return request<{ member: OrganizationMember }>(
+      `/organizations/${organizationId}/members/${userId}`,
+      { token, method: "PATCH", body: data },
+    );
+  },
+  organizationInvitations(token: string, organizationId: string) {
+    return request<{ invitations: OrganizationInvitation[] }>(
+      `/organizations/${organizationId}/invitations`,
+      { token },
+    );
+  },
+  createOrganizationInvitation(
+    token: string,
+    organizationId: string,
+    data: { email: string; role: string },
+  ) {
+    return request<{
+      invitation: OrganizationInvitation;
+      token: string;
+      acceptancePath: string;
+    }>(`/organizations/${organizationId}/invitations`, {
+      token,
+      method: "POST",
+      body: data,
+    });
+  },
+  resendOrganizationInvitation(
+    token: string,
+    organizationId: string,
+    invitationId: string,
+  ) {
+    return request<{
+      invitation: OrganizationInvitation;
+      token: string;
+      acceptancePath: string;
+    }>(`/organizations/${organizationId}/invitations/${invitationId}/resend`, {
+      token,
+      method: "POST",
+    });
+  },
+  revokeOrganizationInvitation(
+    token: string,
+    organizationId: string,
+    invitationId: string,
+  ) {
+    return request<{
+      invitation?: OrganizationInvitation;
+      deleted: boolean;
+      id: string;
+    }>(`/organizations/${organizationId}/invitations/${invitationId}`, {
+      token,
+      method: "DELETE",
     });
   },
   dashboard(token: string, organizationId: string) {

@@ -1561,6 +1561,265 @@ describe("authentication and organization authorization", () => {
       });
       await prisma.user.delete({ where: { id: candidate.id } });
 
+      const pmUser = await prisma.user.create({
+        data: {
+          email: `manager-${suffix}@example.test`,
+          name: "Test Manager",
+          passwordHash,
+        },
+      });
+      await prisma.membership.create({
+        data: {
+          organizationId: orgA.id,
+          userId: pmUser.id,
+          role: OrganizationRole.PROJECT_MANAGER,
+          status: MembershipStatus.ACTIVE,
+        },
+      });
+      const pmLogin = await request(app)
+        .post("/api/v1/auth/login")
+        .send({ email: pmUser.email, password });
+      expect(pmLogin.status).toBe(200);
+      const pmAccessToken = pmLogin.body.data.accessToken as string;
+
+      const candidateUser = await prisma.user.create({
+        data: {
+          email: `invitee-${suffix}@example.test`,
+          name: "Invited Member",
+          passwordHash,
+        },
+      });
+      const candidateLogin = await request(app)
+        .post("/api/v1/auth/login")
+        .send({ email: candidateUser.email, password });
+      expect(candidateLogin.status).toBe(200);
+      const candidateAccessToken = candidateLogin.body.data
+        .accessToken as string;
+
+      const teamMemberDirectoryDenied = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/members`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(teamMemberDirectoryDenied.status).toBe(403);
+
+      const organizationMembers = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/members`)
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(organizationMembers.status).toBe(200);
+      expect(organizationMembers.body.data.members).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            userId: owner.id,
+            role: "OWNER",
+            status: "ACTIVE",
+          }),
+          expect.objectContaining({
+            userId: pmUser.id,
+            role: "PROJECT_MANAGER",
+            status: "ACTIVE",
+          }),
+        ]),
+      );
+
+      const pmRoleChangeDenied = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/members/${member.id}`)
+        .set("authorization", `Bearer ${pmAccessToken}`)
+        .send({ role: "AUDITOR" });
+      expect(pmRoleChangeDenied.status).toBe(403);
+
+      const selfOrganizationRoleChange = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/members/${owner.id}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ role: "TEAM_MEMBER" });
+      expect(selfOrganizationRoleChange.status).toBe(400);
+      expect(selfOrganizationRoleChange.body.error.code).toBe(
+        "SELF_MEMBERSHIP_CHANGE",
+      );
+
+      const pmInviteOwnerDenied = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/invitations`)
+        .set("authorization", `Bearer ${pmAccessToken}`)
+        .send({
+          email: `boss-${suffix}@example.test`,
+          role: "OWNER",
+        });
+      expect(pmInviteOwnerDenied.status).toBe(403);
+
+      const candidateInvitation = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/invitations`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ email: candidateUser.email, role: "TEAM_MEMBER" });
+      expect(candidateInvitation.status).toBe(201);
+      const candidateInvitationToken = candidateInvitation.body.data
+        .token as string;
+      expect(candidateInvitation.body.data.invitation).toMatchObject({
+        email: candidateUser.email,
+        role: "TEAM_MEMBER",
+        status: "PENDING",
+      });
+      expect(
+        candidateInvitation.body.data.invitation.tokenHash,
+      ).toBeUndefined();
+
+      const duplicateCandidateInvitation = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/invitations`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ email: candidateUser.email, role: "TEAM_MEMBER" });
+      expect(duplicateCandidateInvitation.status).toBe(409);
+      expect(duplicateCandidateInvitation.body.error.code).toBe(
+        "INVITATION_ALREADY_PENDING",
+      );
+
+      const validatedCandidateInvitation = await request(app).get(
+        `/api/v1/auth/invitations/validate?token=${encodeURIComponent(candidateInvitationToken)}`,
+      );
+      expect(validatedCandidateInvitation.status).toBe(200);
+      expect(validatedCandidateInvitation.body.data).toMatchObject({
+        valid: true,
+        invitation: {
+          email: candidateUser.email,
+          role: "TEAM_MEMBER",
+          status: "PENDING",
+          organization: { id: orgA.id },
+        },
+      });
+
+      const wrongUserAcceptsInvitation = await request(app)
+        .post("/api/v1/auth/invitations/accept-authenticated")
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ token: candidateInvitationToken });
+      expect(wrongUserAcceptsInvitation.status).toBe(403);
+      expect(wrongUserAcceptsInvitation.body.error.code).toBe(
+        "INVITATION_EMAIL_MISMATCH",
+      );
+
+      const candidateAcceptsInvitation = await request(app)
+        .post("/api/v1/auth/invitations/accept-authenticated")
+        .set("authorization", `Bearer ${candidateAccessToken}`)
+        .send({ token: candidateInvitationToken });
+      expect(candidateAcceptsInvitation.status).toBe(200);
+      expect(candidateAcceptsInvitation.body.data).toMatchObject({
+        organizationId: orgA.id,
+        role: "TEAM_MEMBER",
+      });
+
+      const repeatedInvitationAcceptance = await request(app)
+        .post("/api/v1/auth/invitations/accept-authenticated")
+        .set("authorization", `Bearer ${candidateAccessToken}`)
+        .send({ token: candidateInvitationToken });
+      expect(repeatedInvitationAcceptance.status).toBe(409);
+
+      const candidateProjectsAfterAcceptance = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/projects`)
+        .set("authorization", `Bearer ${candidateAccessToken}`);
+      expect(candidateProjectsAfterAcceptance.status).toBe(200);
+
+      const suspendCandidate = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/members/${candidateUser.id}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ status: "SUSPENDED" });
+      expect(suspendCandidate.status).toBe(200);
+      expect(suspendCandidate.body.data.member.status).toBe("SUSPENDED");
+
+      const suspendedCandidateProjects = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/projects`)
+        .set("authorization", `Bearer ${candidateAccessToken}`);
+      expect([401, 404]).toContain(suspendedCandidateProjects.status);
+
+      const reactivateCandidate = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/members/${candidateUser.id}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ status: "ACTIVE" });
+      expect(reactivateCandidate.status).toBe(200);
+
+      const expiredInvitationCreated = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/invitations`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          email: `expired-${suffix}@example.test`,
+          role: "TEAM_MEMBER",
+        });
+      expect(expiredInvitationCreated.status).toBe(201);
+      const expiredInvitationId = expiredInvitationCreated.body.data.invitation
+        .id as string;
+      const expiredInvitationToken = expiredInvitationCreated.body.data
+        .token as string;
+      await prisma.invitation.update({
+        where: { id: expiredInvitationId },
+        data: { expiresAt: new Date(Date.now() - 1000) },
+      });
+      const validatedExpiredInvitation = await request(app).get(
+        `/api/v1/auth/invitations/validate?token=${encodeURIComponent(expiredInvitationToken)}`,
+      );
+      expect(validatedExpiredInvitation.body.data).toMatchObject({
+        valid: false,
+        invitation: { status: "EXPIRED" },
+      });
+      const expiredInvitationAcceptance = await request(app)
+        .post("/api/v1/auth/invitations/accept-authenticated")
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ token: expiredInvitationToken });
+      expect(expiredInvitationAcceptance.status).toBe(409);
+
+      const revokedInvitationCreated = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/invitations`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          email: `revoked-${suffix}@example.test`,
+          role: "AUDITOR",
+        });
+      expect(revokedInvitationCreated.status).toBe(201);
+      const revokedInvitationId = revokedInvitationCreated.body.data.invitation
+        .id as string;
+      const revokedInvitationToken = revokedInvitationCreated.body.data
+        .token as string;
+      const revokeInvitation = await request(app)
+        .delete(
+          `/api/v1/organizations/${orgA.id}/invitations/${revokedInvitationId}`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(revokeInvitation.status).toBe(200);
+      expect(revokeInvitation.body.data.invitation.status).toBe("REVOKED");
+      const validatedRevokedInvitation = await request(app).get(
+        `/api/v1/auth/invitations/validate?token=${encodeURIComponent(revokedInvitationToken)}`,
+      );
+      expect(validatedRevokedInvitation.body.data).toMatchObject({
+        valid: false,
+        invitation: { status: "REVOKED" },
+      });
+
+      const newUserInvitation = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/invitations`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          email: `newuser-${suffix}@example.test`,
+          role: "TEAM_MEMBER",
+        });
+      expect(newUserInvitation.status).toBe(201);
+      const newUserInvitationToken = newUserInvitation.body.data
+        .token as string;
+      const newUserAcceptance = await request(app)
+        .post("/api/v1/auth/invitations/accept")
+        .send({
+          token: newUserInvitationToken,
+          name: "New Invited User",
+          password: "invited-user-password-2026",
+        });
+      expect(newUserAcceptance.status).toBe(201);
+      expect(newUserAcceptance.body.data.user).toMatchObject({
+        email: `newuser-${suffix}@example.test`,
+        name: "New Invited User",
+      });
+      const newUserOrganizations = await request(app)
+        .get("/api/v1/auth/organizations")
+        .set(
+          "authorization",
+          `Bearer ${newUserAcceptance.body.data.accessToken}`,
+        );
+      expect(newUserOrganizations.status).toBe(200);
+      expect(newUserOrganizations.body.data.organizations).toContainEqual(
+        expect.objectContaining({ id: orgA.id, role: "TEAM_MEMBER" }),
+      );
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);
@@ -1641,6 +1900,12 @@ describe("authentication and organization authorization", () => {
       expect(revokedAccess.status).toBe(401);
     } finally {
       await prisma.activityEvent.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.auditLog.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.invitation.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.projectMembership.deleteMany({

@@ -17,9 +17,12 @@ import {
   type AuthUser,
   type BoardTask,
   type DashboardData,
+  type InvitationPreview,
   type Milestone,
   type MilestoneInput,
   type Organization,
+  type OrganizationInvitation,
+  type OrganizationMember,
   type ProjectMembershipRecord,
   type ProjectRecord,
   type ProjectTaskMember,
@@ -35,7 +38,7 @@ import {
   type TaskSubtask,
 } from "../lib/api";
 
-type Screen = "checking" | "login" | "dashboard";
+type Screen = "checking" | "login" | "dashboard" | "invite";
 type WorkspaceView =
   | "overview"
   | "projects"
@@ -43,7 +46,8 @@ type WorkspaceView =
   | "board"
   | "list"
   | "calendar"
-  | "milestones";
+  | "milestones"
+  | "members";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -333,6 +337,219 @@ function LoginScreen({
   );
 }
 
+function InviteScreen({
+  token,
+  user,
+  onAcceptAuthenticated,
+  onAcceptNewUser,
+  onBackToLogin,
+}: {
+  token: string;
+  user: AuthUser | null;
+  onAcceptAuthenticated: () => Promise<void>;
+  onAcceptNewUser: (name: string, password: string) => Promise<void>;
+  onBackToLogin: () => void;
+}) {
+  const [preview, setPreview] = useState<InvitationPreview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
+  const [name, setName] = useState(user?.name ?? "");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setLoadError("");
+    api
+      .validateInvitation(token)
+      .then((response) => {
+        if (!current) return;
+        setPreview(response.invitation);
+        if (!response.valid) {
+          setLoadError(
+            response.invitation.status === "EXPIRED"
+              ? "This invitation has expired. Ask an organization owner to resend it."
+              : response.invitation.status === "REVOKED"
+                ? "This invitation has been revoked."
+                : response.invitation.status === "ACCEPTED"
+                  ? "This invitation has already been accepted."
+                  : "This invitation is no longer valid.",
+          );
+        }
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setLoadError(
+            cause instanceof Error
+              ? cause.message
+              : "This invitation could not be validated.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [token]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setSubmitting(true);
+    setError("");
+    if (!user && password !== confirmPassword) {
+      setError("Passwords do not match.");
+      setSubmitting(false);
+      return;
+    }
+    try {
+      if (user) await onAcceptAuthenticated();
+      else await onAcceptNewUser(name.trim(), password);
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "This invitation could not be accepted.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <main className="login-shell">
+      <section className="login-card" aria-labelledby="invite-heading">
+        <a
+          className="login-brand"
+          href="#login"
+          aria-label="WorkSphere sign in"
+        >
+          <span className="brand-square">W</span>
+          <span>
+            WorkSphere<small>WORKSPACE OS</small>
+          </span>
+        </a>
+        <div className="login-orb" aria-hidden="true">
+          ✦
+        </div>
+        <p className="login-eyebrow">ORGANIZATION INVITATION</p>
+        <h1 id="invite-heading">
+          {preview ? `Join ${preview.organization.name}` : "Join organization"}
+        </h1>
+        <p className="login-copy">
+          Accept this invitation to access your organization workspace.
+        </p>
+
+        {loading ? (
+          <p className="text-sm text-slate-500" role="status">
+            Validating invitation…
+          </p>
+        ) : loadError ? (
+          <>
+            <p className="form-error" role="alert">
+              {loadError}
+            </p>
+            <button
+              className="button button-primary login-submit"
+              onClick={onBackToLogin}
+              type="button"
+            >
+              Back to sign in
+            </button>
+          </>
+        ) : preview ? (
+          <>
+            <dl className="invite-meta">
+              <div>
+                <dt>Invited email</dt>
+                <dd>{preview.email}</dd>
+              </div>
+              <div>
+                <dt>Role</dt>
+                <dd>{displayRole(preview.role)}</dd>
+              </div>
+              <div>
+                <dt>Expires</dt>
+                <dd>{dateLabel(preview.expiresAt)}</dd>
+              </div>
+            </dl>
+            <form className="login-form" onSubmit={submit}>
+              {user ? (
+                <p className="form-note">
+                  Signed in as {user.email}. Accepting will add this
+                  organization to your workspace.
+                </p>
+              ) : (
+                <>
+                  <label htmlFor="invite-name">Full name</label>
+                  <input
+                    autoComplete="name"
+                    id="invite-name"
+                    maxLength={120}
+                    onChange={(event) => setName(event.target.value)}
+                    required
+                    value={name}
+                  />
+                  <label htmlFor="invite-password">Password</label>
+                  <input
+                    autoComplete="new-password"
+                    id="invite-password"
+                    minLength={12}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="At least 12 characters"
+                    required
+                    type="password"
+                    value={password}
+                  />
+                  <label htmlFor="invite-confirm-password">
+                    Confirm password
+                  </label>
+                  <input
+                    autoComplete="new-password"
+                    id="invite-confirm-password"
+                    minLength={12}
+                    onChange={(event) => setConfirmPassword(event.target.value)}
+                    required
+                    type="password"
+                    value={confirmPassword}
+                  />
+                </>
+              )}
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <button
+                className="button button-primary login-submit"
+                disabled={
+                  submitting ||
+                  Boolean(
+                    user &&
+                    user.email.trim().toLowerCase() !==
+                      preview.email.trim().toLowerCase(),
+                  )
+                }
+                type="submit"
+              >
+                {submitting ? "Accepting…" : "Accept invitation"}
+                <span aria-hidden="true">→</span>
+              </button>
+            </form>
+          </>
+        ) : null}
+        <div className="login-footer">
+          Protected by WorkSphere session security
+        </div>
+      </section>
+    </main>
+  );
+}
+
 function BrandMark() {
   return (
     <span aria-hidden="true" className="brand-mark">
@@ -392,6 +609,7 @@ function Dashboard({
   onOpenTaskList,
   onOpenCalendar,
   onOpenMilestones,
+  onOpenMembers,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -423,6 +641,11 @@ function Dashboard({
   onAddProjectMember,
   onUpdateProjectMember,
   onRemoveProjectMember,
+  onLoadOrganizationDirectory,
+  onUpdateOrganizationMember,
+  onCreateOrganizationInvitation,
+  onResendOrganizationInvitation,
+  onRevokeOrganizationInvitation,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -449,6 +672,7 @@ function Dashboard({
   onOpenTaskList: () => Promise<void>;
   onOpenCalendar: () => Promise<void>;
   onOpenMilestones: () => Promise<void>;
+  onOpenMembers: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -540,6 +764,22 @@ function Dashboard({
     accessRole: string,
   ) => Promise<void>;
   onRemoveProjectMember: (projectId: string, userId: string) => Promise<void>;
+  onLoadOrganizationDirectory: () => Promise<{
+    members: OrganizationMember[];
+    invitations: OrganizationInvitation[];
+  }>;
+  onUpdateOrganizationMember: (
+    userId: string,
+    data: { role?: string; status?: string },
+  ) => Promise<void>;
+  onCreateOrganizationInvitation: (data: {
+    email: string;
+    role: string;
+  }) => Promise<{ token: string; acceptancePath: string }>;
+  onResendOrganizationInvitation: (
+    invitationId: string,
+  ) => Promise<{ token: string; acceptancePath: string }>;
+  onRevokeOrganizationInvitation: (invitationId: string) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -667,6 +907,26 @@ function Dashboard({
   const [memberActionUserId, setMemberActionUserId] = useState("");
   const [memberError, setMemberError] = useState("");
   const [memberNotice, setMemberNotice] = useState("");
+  const [organizationMembers, setOrganizationMembers] = useState<
+    OrganizationMember[]
+  >([]);
+  const [organizationInvitations, setOrganizationInvitations] = useState<
+    OrganizationInvitation[]
+  >([]);
+  const [organizationDirectoryLoading, setOrganizationDirectoryLoading] =
+    useState(false);
+  const [organizationDirectoryError, setOrganizationDirectoryError] =
+    useState("");
+  const [organizationRetry, setOrganizationRetry] = useState(0);
+  const [organizationNotice, setOrganizationNotice] = useState("");
+  const [organizationError, setOrganizationError] = useState("");
+  const [showInviteForm, setShowInviteForm] = useState(false);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState("TEAM_MEMBER");
+  const [inviteSubmitting, setInviteSubmitting] = useState(false);
+  const [lastInviteLink, setLastInviteLink] = useState("");
+  const [inviteLinkCopied, setInviteLinkCopied] = useState(false);
+  const [organizationActionId, setOrganizationActionId] = useState("");
   const [projectStatusFilter, setProjectStatusFilter] = useState("ALL");
   const [taskListFilter, setTaskListFilter] = useState("ALL");
   const [boardPriorityFilter, setBoardPriorityFilter] = useState("ALL");
@@ -1043,6 +1303,45 @@ function Dashboard({
     onLoadProjectMembers,
     showMilestoneForm,
   ]);
+
+  useEffect(() => {
+    if (view !== "members") {
+      setOrganizationMembers([]);
+      setOrganizationInvitations([]);
+      setOrganizationDirectoryError("");
+      return;
+    }
+    let current = true;
+    setOrganizationMembers([]);
+    setOrganizationInvitations([]);
+    setOrganizationDirectoryError("");
+    setOrganizationNotice("");
+    setOrganizationDirectoryLoading(true);
+    onLoadOrganizationDirectory()
+      .then((response) => {
+        if (current) {
+          setOrganizationMembers(response.members);
+          setOrganizationInvitations(response.invitations);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setOrganizationMembers([]);
+          setOrganizationInvitations([]);
+          setOrganizationDirectoryError(
+            cause instanceof Error
+              ? cause.message
+              : "Organization members could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setOrganizationDirectoryLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadOrganizationDirectory, organizationRetry, view]);
 
   useEffect(() => {
     setTaskDetailNotice("");
@@ -1507,6 +1806,111 @@ function Dashboard({
       );
     } finally {
       setMemberActionUserId("");
+    }
+  }
+
+  async function reloadOrganizationDirectory() {
+    const response = await onLoadOrganizationDirectory();
+    setOrganizationMembers(response.members);
+    setOrganizationInvitations(response.invitations);
+  }
+
+  async function updateSelectedOrganizationMember(
+    member: OrganizationMember,
+    data: { role?: string; status?: string },
+  ) {
+    setOrganizationActionId(member.userId);
+    setOrganizationError("");
+    setOrganizationNotice("");
+    try {
+      await onUpdateOrganizationMember(member.userId, data);
+      await reloadOrganizationDirectory();
+      setOrganizationNotice("Organization member updated.");
+    } catch (cause) {
+      setOrganizationError(
+        cause instanceof Error
+          ? cause.message
+          : "Organization member could not be updated.",
+      );
+    } finally {
+      setOrganizationActionId("");
+    }
+  }
+
+  async function submitOrganizationInvitation(
+    event: FormEvent<HTMLFormElement>,
+  ) {
+    event.preventDefault();
+    setInviteSubmitting(true);
+    setOrganizationError("");
+    try {
+      const result = await onCreateOrganizationInvitation({
+        email: inviteEmail.trim(),
+        role: inviteRole,
+      });
+      setLastInviteLink(`${window.location.origin}${result.acceptancePath}`);
+      setInviteLinkCopied(false);
+      setInviteEmail("");
+      await reloadOrganizationDirectory();
+      setOrganizationNotice(
+        "Invitation created. Share the link with the invitee.",
+      );
+    } catch (cause) {
+      setOrganizationError(
+        cause instanceof Error
+          ? cause.message
+          : "Invitation could not be created.",
+      );
+    } finally {
+      setInviteSubmitting(false);
+    }
+  }
+
+  async function resendSelectedOrganizationInvitation(
+    invitation: OrganizationInvitation,
+  ) {
+    setOrganizationActionId(invitation.id);
+    setOrganizationError("");
+    setOrganizationNotice("");
+    try {
+      const result = await onResendOrganizationInvitation(invitation.id);
+      setLastInviteLink(`${window.location.origin}${result.acceptancePath}`);
+      setInviteLinkCopied(false);
+      await reloadOrganizationDirectory();
+      setOrganizationNotice(
+        "Invitation resent. Share the new link with the invitee.",
+      );
+    } catch (cause) {
+      setOrganizationError(
+        cause instanceof Error
+          ? cause.message
+          : "Invitation could not be resent.",
+      );
+    } finally {
+      setOrganizationActionId("");
+    }
+  }
+
+  async function revokeSelectedOrganizationInvitation(
+    invitation: OrganizationInvitation,
+  ) {
+    if (!window.confirm(`Revoke the invitation for ${invitation.email}?`))
+      return;
+    setOrganizationActionId(invitation.id);
+    setOrganizationError("");
+    setOrganizationNotice("");
+    try {
+      await onRevokeOrganizationInvitation(invitation.id);
+      await reloadOrganizationDirectory();
+      setOrganizationNotice("Invitation revoked.");
+    } catch (cause) {
+      setOrganizationError(
+        cause instanceof Error
+          ? cause.message
+          : "Invitation could not be revoked.",
+      );
+    } finally {
+      setOrganizationActionId("");
     }
   }
 
@@ -2324,7 +2728,10 @@ function Dashboard({
             <NavButton disabled>
               <span className="nav-icon">♙</span>Teams
             </NavButton>
-            <NavButton disabled>
+            <NavButton
+              active={view === "members"}
+              onClick={() => void onOpenMembers()}
+            >
               <span className="nav-icon">♧</span>Members
             </NavButton>
           </div>
@@ -2425,21 +2832,25 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "milestones"
-                    ? "MILESTONE TIMELINE"
-                    : view === "calendar"
-                      ? "TASK CALENDAR"
-                      : view === "board"
-                        ? "TASK BOARD"
-                        : view === "list"
-                          ? "TASK LIST"
-                          : view === "tasks"
-                            ? "MY WORK"
-                            : "OVERVIEW"}
+                  : view === "members"
+                    ? "MEMBERSHIP"
+                    : view === "milestones"
+                      ? "MILESTONE TIMELINE"
+                      : view === "calendar"
+                        ? "TASK CALENDAR"
+                        : view === "board"
+                          ? "TASK BOARD"
+                          : view === "list"
+                            ? "TASK LIST"
+                            : view === "tasks"
+                              ? "MY WORK"
+                              : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "members" ? (
+                  "Organization members"
                 ) : view === "milestones" ? (
                   "Milestones"
                 ) : view === "calendar" ? (
@@ -2459,17 +2870,19 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "milestones"
-                    ? "Track delivery milestones, owners, dates and linked task progress."
-                    : view === "calendar"
-                      ? "See upcoming work and reschedule tasks on the calendar."
-                      : view === "board"
-                        ? "Plan and move project work through each stage."
-                        : view === "list"
-                          ? "Sort, filter, and update tasks across your project."
-                          : view === "tasks"
-                            ? "Your assigned work, due dates and current priorities."
-                            : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "members"
+                    ? "Manage organization access, roles, member status, and invitations."
+                    : view === "milestones"
+                      ? "Track delivery milestones, owners, dates and linked task progress."
+                      : view === "calendar"
+                        ? "See upcoming work and reschedule tasks on the calendar."
+                        : view === "board"
+                          ? "Plan and move project work through each stage."
+                          : view === "list"
+                            ? "Sort, filter, and update tasks across your project."
+                            : view === "tasks"
+                              ? "Your assigned work, due dates and current priorities."
+                              : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -2481,6 +2894,21 @@ function Dashboard({
                     type="button"
                   >
                     <span aria-hidden="true">＋</span> New project
+                  </button>
+                )}
+              </div>
+            ) : view === "members" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {organizationMembers.length} members
+                </span>
+                {(role === "OWNER" || role === "PROJECT_MANAGER") && (
+                  <button
+                    className="button button-primary"
+                    onClick={() => setShowInviteForm(true)}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> Invite member
                   </button>
                 )}
               </div>
@@ -2921,6 +3349,420 @@ function Dashboard({
                   />
                 )}
               </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "members" ? (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="Organization member summary"
+              >
+                <PortfolioStat
+                  label="All members"
+                  count={organizationMembers.length}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Active"
+                  count={
+                    organizationMembers.filter(
+                      (member) => member.status === "ACTIVE",
+                    ).length
+                  }
+                  tone="green"
+                />
+                <PortfolioStat
+                  label="Suspended"
+                  count={
+                    organizationMembers.filter(
+                      (member) => member.status === "SUSPENDED",
+                    ).length
+                  }
+                  tone="amber"
+                />
+                <PortfolioStat
+                  label="Pending invites"
+                  count={
+                    organizationInvitations.filter(
+                      (invitation) => invitation.status === "PENDING",
+                    ).length
+                  }
+                  tone="blue"
+                />
+              </section>
+
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Organization members</h2>
+                    <p>
+                      Roles and access status for everyone in this organization.
+                    </p>
+                  </div>
+                  <span className="panel-kicker">
+                    {organizationMembers.length} shown
+                  </span>
+                </div>
+
+                {organizationNotice && (
+                  <p className="task-detail-notice" role="status">
+                    {organizationNotice}
+                  </p>
+                )}
+                {organizationError && (
+                  <p className="form-error" role="alert">
+                    {organizationError}
+                  </p>
+                )}
+
+                {showInviteForm &&
+                  (role === "OWNER" || role === "PROJECT_MANAGER") && (
+                    <form
+                      className="task-form organization-invite-form"
+                      onSubmit={submitOrganizationInvitation}
+                    >
+                      <div className="form-row">
+                        <div>
+                          <label htmlFor="organization-invite-email">
+                            Email address
+                          </label>
+                          <input
+                            id="organization-invite-email"
+                            onChange={(event) =>
+                              setInviteEmail(event.target.value)
+                            }
+                            placeholder="person@company.com"
+                            required
+                            type="email"
+                            value={inviteEmail}
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="organization-invite-role">
+                            Organization role
+                          </label>
+                          <select
+                            id="organization-invite-role"
+                            onChange={(event) =>
+                              setInviteRole(event.target.value)
+                            }
+                            value={inviteRole}
+                          >
+                            <option value="TEAM_MEMBER">Team member</option>
+                            <option value="PROJECT_MANAGER">
+                              Project manager
+                            </option>
+                            <option value="AUDITOR">Auditor</option>
+                            {role === "OWNER" && (
+                              <option value="OWNER">Owner</option>
+                            )}
+                          </select>
+                        </div>
+                      </div>
+                      <div className="modal-actions">
+                        <button
+                          className="button button-secondary"
+                          disabled={inviteSubmitting}
+                          onClick={() => setShowInviteForm(false)}
+                          type="button"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          className="button button-primary"
+                          disabled={inviteSubmitting}
+                          type="submit"
+                        >
+                          {inviteSubmitting ? "Creating…" : "Create invitation"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                {lastInviteLink && (
+                  <div className="invite-link-box">
+                    <label htmlFor="organization-invite-link">
+                      Invitation link
+                    </label>
+                    <div className="invite-link-row">
+                      <input
+                        id="organization-invite-link"
+                        readOnly
+                        value={lastInviteLink}
+                      />
+                      <button
+                        className="button button-secondary"
+                        onClick={() => {
+                          void navigator.clipboard
+                            ?.writeText(lastInviteLink)
+                            .then(() => setInviteLinkCopied(true))
+                            .catch(() => setInviteLinkCopied(false));
+                        }}
+                        type="button"
+                      >
+                        {inviteLinkCopied ? "Copied" : "Copy link"}
+                      </button>
+                      <button
+                        className="button button-secondary"
+                        onClick={() => {
+                          setLastInviteLink("");
+                          setInviteLinkCopied(false);
+                        }}
+                        type="button"
+                      >
+                        Done
+                      </button>
+                    </div>
+                    <p className="form-note">
+                      Email delivery is not connected yet. Share this link
+                      directly with the invitee; it expires in 7 days.
+                    </p>
+                  </div>
+                )}
+
+                {organizationDirectoryLoading ? (
+                  <div className="task-detail-message" role="status">
+                    Loading organization members…
+                  </div>
+                ) : organizationDirectoryError ? (
+                  <div className="task-detail-message" role="alert">
+                    <p>{organizationDirectoryError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setOrganizationRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : organizationMembers.length ? (
+                  <ul className="project-members-list">
+                    {organizationMembers.map((member) => {
+                      const isSelf = member.userId === user.id;
+                      const canManageMember =
+                        (role === "OWNER" || role === "PROJECT_MANAGER") &&
+                        !isSelf;
+                      return (
+                        <li className="project-member-row" key={member.userId}>
+                          <span
+                            aria-hidden="true"
+                            className="task-comment-avatar"
+                          >
+                            {initials(member.user.name)}
+                          </span>
+                          <div className="project-member-main">
+                            <strong>
+                              {member.user.name}
+                              {isSelf && (
+                                <span className="project-member-you">You</span>
+                              )}
+                            </strong>
+                            <small>
+                              {member.user.email} · {member.counts.projects}{" "}
+                              projects · {member.counts.teams} teams
+                            </small>
+                          </div>
+                          {role === "OWNER" && !isSelf ? (
+                            <select
+                              aria-label={`Organization role for ${member.user.name}`}
+                              disabled={organizationActionId === member.userId}
+                              onChange={(event) =>
+                                void updateSelectedOrganizationMember(member, {
+                                  role: event.target.value,
+                                })
+                              }
+                              value={member.role}
+                            >
+                              <option value="OWNER">Owner</option>
+                              <option value="PROJECT_MANAGER">
+                                Project manager
+                              </option>
+                              <option value="TEAM_MEMBER">Team member</option>
+                              <option value="AUDITOR">Auditor</option>
+                            </select>
+                          ) : (
+                            <span className="status-badge slate">
+                              {displayRole(member.role)}
+                            </span>
+                          )}
+                          <span
+                            className={`status-badge ${statusTone(member.status)}`}
+                          >
+                            {statusLabel(member.status)}
+                          </span>
+                          {canManageMember && (
+                            <div className="project-row-actions">
+                              {member.status === "ACTIVE" ? (
+                                <button
+                                  className="button button-secondary project-action-button"
+                                  disabled={
+                                    organizationActionId === member.userId
+                                  }
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        `Suspend ${member.user.name}? Their sessions will be revoked.`,
+                                      )
+                                    )
+                                      void updateSelectedOrganizationMember(
+                                        member,
+                                        { status: "SUSPENDED" },
+                                      );
+                                  }}
+                                  type="button"
+                                >
+                                  Suspend
+                                </button>
+                              ) : (
+                                <button
+                                  className="button button-secondary project-action-button"
+                                  disabled={
+                                    organizationActionId === member.userId
+                                  }
+                                  onClick={() =>
+                                    void updateSelectedOrganizationMember(
+                                      member,
+                                      { status: "ACTIVE" },
+                                    )
+                                  }
+                                  type="button"
+                                >
+                                  Reactivate
+                                </button>
+                              )}
+                              {member.status !== "REMOVED" && (
+                                <button
+                                  className="button button-secondary project-action-button is-danger"
+                                  disabled={
+                                    organizationActionId === member.userId
+                                  }
+                                  onClick={() => {
+                                    if (
+                                      window.confirm(
+                                        `Remove ${member.user.name} from this organization?`,
+                                      )
+                                    )
+                                      void updateSelectedOrganizationMember(
+                                        member,
+                                        { status: "REMOVED" },
+                                      );
+                                  }}
+                                  type="button"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <EmptyState
+                    title="No members found"
+                    detail="Organization members will appear here."
+                  />
+                )}
+              </section>
+
+              {(role === "OWNER" || role === "PROJECT_MANAGER") && (
+                <section className="panel portfolio-panel">
+                  <div className="panel-heading portfolio-heading">
+                    <div>
+                      <h2>Invitations</h2>
+                      <p>
+                        Pending, accepted, expired, and revoked organization
+                        invitations.
+                      </p>
+                    </div>
+                    <span className="panel-kicker">
+                      {organizationInvitations.length} invitations
+                    </span>
+                  </div>
+                  {organizationInvitations.length ? (
+                    <ul className="project-members-list">
+                      {organizationInvitations.map((invitation) => (
+                        <li
+                          className="project-member-row organization-invitation-row"
+                          key={invitation.id}
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="task-comment-avatar"
+                          >
+                            {initials(invitation.email)}
+                          </span>
+                          <div className="project-member-main">
+                            <strong>{invitation.email}</strong>
+                            <small>
+                              {displayRole(invitation.role)} · invited by{" "}
+                              {invitation.invitedBy.name} · expires{" "}
+                              {dateLabel(invitation.expiresAt)}
+                            </small>
+                          </div>
+                          <span
+                            className={`status-badge ${statusTone(invitation.status)}`}
+                          >
+                            {statusLabel(invitation.status) ===
+                            invitation.status
+                              ? displayRole(invitation.status)
+                              : statusLabel(invitation.status)}
+                          </span>
+                          {(invitation.status === "PENDING" ||
+                            invitation.status === "EXPIRED") && (
+                            <div className="project-row-actions">
+                              <button
+                                className="button button-secondary project-action-button"
+                                disabled={
+                                  organizationActionId === invitation.id
+                                }
+                                onClick={() =>
+                                  void resendSelectedOrganizationInvitation(
+                                    invitation,
+                                  )
+                                }
+                                type="button"
+                              >
+                                {organizationActionId === invitation.id
+                                  ? "Working…"
+                                  : "Resend"}
+                              </button>
+                              <button
+                                className="button button-secondary project-action-button is-danger"
+                                disabled={
+                                  organizationActionId === invitation.id
+                                }
+                                onClick={() =>
+                                  void revokeSelectedOrganizationInvitation(
+                                    invitation,
+                                  )
+                                }
+                                type="button"
+                              >
+                                Revoke
+                              </button>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <EmptyState
+                      title="No invitations yet"
+                      detail="Invitations you send will appear here."
+                    />
+                  )}
+                </section>
+              )}
 
               <footer className="page-footer">
                 <span>
@@ -6234,6 +7076,11 @@ function CalendarTaskCard({
 
 export default function Home() {
   const [screen, setScreen] = useState<Screen>("checking");
+  const [inviteToken, setInviteToken] = useState<string | null>(() =>
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("invite"),
+  );
   const [view, setView] = useState<WorkspaceView>("overview");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState("");
@@ -6399,15 +7246,21 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    refreshSession().then((auth) => {
+    refreshSession().then(async (auth) => {
       if (cancelled) return;
-      if (auth) void loadWorkspace(auth.accessToken, auth.user);
-      else setScreen("login");
+      if (auth) {
+        await loadWorkspace(auth.accessToken, auth.user);
+        if (!cancelled && inviteToken) setScreen("invite");
+      } else if (inviteToken) {
+        setScreen("invite");
+      } else {
+        setScreen("login");
+      }
     });
     return () => {
       cancelled = true;
     };
-  }, [loadWorkspace]);
+  }, [inviteToken, loadWorkspace]);
 
   useEffect(() => {
     if (screen !== "dashboard" || !token) return;
@@ -6427,7 +7280,34 @@ export default function Home() {
     await loadWorkspace(auth.accessToken, auth.user);
   }
 
+  function clearInviteToken() {
+    setInviteToken(null);
+    window.history.replaceState({}, "", window.location.pathname);
+  }
+
+  function handleBackFromInvite() {
+    clearInviteToken();
+    setScreen(user ? "dashboard" : "login");
+  }
+
+  async function handleAcceptInvitationAuthenticated() {
+    if (!inviteToken) throw new Error("This invitation is missing its token.");
+    await api.acceptInvitationAuthenticated(token, inviteToken);
+    clearInviteToken();
+    const auth = await refreshSession();
+    if (auth) await loadWorkspace(auth.accessToken, auth.user);
+    else setScreen("login");
+  }
+
+  async function handleAcceptInvitationNewUser(name: string, password: string) {
+    if (!inviteToken) throw new Error("This invitation is missing its token.");
+    const auth = await api.acceptInvitation(inviteToken, name, password);
+    clearInviteToken();
+    await loadWorkspace(auth.accessToken, auth.user);
+  }
+
   async function handleLogout() {
+    clearInviteToken();
     await api.logout();
     setToken("");
     setUser(null);
@@ -6933,6 +7813,57 @@ export default function Home() {
     await refreshProjectsAndDashboard();
   }
 
+  const handleLoadOrganizationDirectory = useCallback(async () => {
+    const membersResponse = await api.organizationMembers(
+      token,
+      organizationId,
+    );
+    let invitations: OrganizationInvitation[] = [];
+    try {
+      const invitationsResponse = await api.organizationInvitations(
+        token,
+        organizationId,
+      );
+      invitations = invitationsResponse.invitations;
+    } catch (cause) {
+      if (!(cause instanceof ApiError && cause.status === 403)) throw cause;
+    }
+    return { members: membersResponse.members, invitations };
+  }, [organizationId, token]);
+
+  async function handleUpdateOrganizationMember(
+    userId: string,
+    data: { role?: string; status?: string },
+  ) {
+    await api.updateOrganizationMember(token, organizationId, userId, data);
+    const organizationsResponse = await api.organizations(token);
+    setOrganizations(organizationsResponse.organizations);
+    await loadDashboard(token, organizationId);
+  }
+
+  async function handleCreateOrganizationInvitation(data: {
+    email: string;
+    role: string;
+  }) {
+    return api.createOrganizationInvitation(token, organizationId, data);
+  }
+
+  async function handleResendOrganizationInvitation(invitationId: string) {
+    return api.resendOrganizationInvitation(
+      token,
+      organizationId,
+      invitationId,
+    );
+  }
+
+  async function handleRevokeOrganizationInvitation(invitationId: string) {
+    await api.revokeOrganizationInvitation(token, organizationId, invitationId);
+  }
+
+  async function handleOpenMembers() {
+    setView("members");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -7020,6 +7951,16 @@ export default function Home() {
         <p>Checking your secure workspace session…</p>
       </main>
     );
+  if (screen === "invite" && inviteToken)
+    return (
+      <InviteScreen
+        onAcceptAuthenticated={handleAcceptInvitationAuthenticated}
+        onAcceptNewUser={handleAcceptInvitationNewUser}
+        onBackToLogin={handleBackFromInvite}
+        token={inviteToken}
+        user={user}
+      />
+    );
   if (screen === "login" || !user) return <LoginScreen onLogin={handleLogin} />;
   if (error && !dashboard)
     return (
@@ -7092,6 +8033,7 @@ export default function Home() {
         onOpenTaskList={handleOpenTaskList}
         onOpenCalendar={handleOpenCalendar}
         onOpenMilestones={handleOpenMilestones}
+        onOpenMembers={handleOpenMembers}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -7121,6 +8063,11 @@ export default function Home() {
         onAddProjectMember={handleAddProjectMember}
         onUpdateProjectMember={handleUpdateProjectMember}
         onRemoveProjectMember={handleRemoveProjectMember}
+        onLoadOrganizationDirectory={handleLoadOrganizationDirectory}
+        onUpdateOrganizationMember={handleUpdateOrganizationMember}
+        onCreateOrganizationInvitation={handleCreateOrganizationInvitation}
+        onResendOrganizationInvitation={handleResendOrganizationInvitation}
+        onRevokeOrganizationInvitation={handleRevokeOrganizationInvitation}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}
