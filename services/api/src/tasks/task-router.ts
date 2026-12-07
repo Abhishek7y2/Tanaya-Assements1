@@ -441,6 +441,849 @@ taskRouter.get(
   },
 );
 
+taskRouter.get(
+  "/:organizationId/projects/:projectId/tasks/:taskId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, false);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const canUpdate =
+      (await projectAccess(auth, organizationId, projectId, true)) ===
+      "allowed";
+    const task = await prisma.task.findFirst({
+      where: { id: taskId, organizationId, projectId },
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        status: true,
+        priority: true,
+        startDate: true,
+        dueDate: true,
+        completedAt: true,
+        version: true,
+        createdAt: true,
+        updatedAt: true,
+        parentId: true,
+        project: { select: { id: true, name: true } },
+        assignee: {
+          select: { user: { select: { id: true, name: true, email: true } } },
+        },
+        createdBy: { select: { id: true, name: true } },
+        children: {
+          where: { organizationId, projectId },
+          orderBy: [{ position: "asc" }, { createdAt: "asc" }],
+          select: {
+            id: true,
+            title: true,
+            status: true,
+            priority: true,
+            dueDate: true,
+            version: true,
+            assignee: {
+              select: {
+                user: { select: { id: true, name: true, email: true } },
+              },
+            },
+          },
+        },
+        _count: {
+          select: { comments: true, attachments: true },
+        },
+      },
+    });
+    if (!task) {
+      res.status(404).json({
+        error: {
+          code: "TASK_NOT_FOUND",
+          message: "The requested task was not found in this project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const [activity, parent] = await Promise.all([
+      prisma.activityEvent.findMany({
+        where: { organizationId, projectId, taskId },
+        orderBy: { createdAt: "desc" },
+        take: 30,
+        select: {
+          id: true,
+          action: true,
+          details: true,
+          createdAt: true,
+          actor: { select: { id: true, name: true } },
+        },
+      }),
+      task.parentId
+        ? prisma.task.findFirst({
+            where: { id: task.parentId, organizationId, projectId },
+            select: { id: true, title: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    res.status(200).json({
+      data: {
+        task: {
+          id: task.id,
+          title: task.title,
+          description: task.description,
+          status: task.status,
+          priority: task.priority,
+          startDate: task.startDate,
+          dueDate: task.dueDate,
+          completedAt: task.completedAt,
+          version: task.version,
+          createdAt: task.createdAt,
+          updatedAt: task.updatedAt,
+          project: task.project,
+          assignee: task.assignee?.user ?? null,
+          createdBy: task.createdBy,
+          parent,
+          subtasks: task.children.map((subtask) => ({
+            ...subtask,
+            assignee: subtask.assignee?.user ?? null,
+          })),
+          activity,
+          counts: {
+            subtasks: task.children.length,
+            comments: task._count.comments,
+            attachments: task._count.attachments,
+          },
+          canUpdate,
+        },
+      },
+    });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/tasks/:taskId",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const bodyValue: unknown = req.body;
+    if (
+      typeof bodyValue !== "object" ||
+      bodyValue === null ||
+      Array.isArray(bodyValue)
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "A task edit payload is required.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const body = bodyValue as Record<string, unknown>;
+    const allowedFields = new Set([
+      "title",
+      "description",
+      "status",
+      "priority",
+      "assigneeId",
+      "startDate",
+      "dueDate",
+      "expectedVersion",
+    ]);
+    const hasUnknownField = Object.keys(body).some(
+      (field) => !allowedFields.has(field),
+    );
+    const expectedVersion = body.expectedVersion;
+    const hasTitle = "title" in body;
+    const title =
+      typeof body.title === "string" ? body.title.trim() : undefined;
+    const hasDescription = "description" in body;
+    const description =
+      typeof body.description === "string"
+        ? body.description.trim() || null
+        : body.description;
+    const hasStatus = "status" in body;
+    const status = Object.values(TaskStatus).find(
+      (value) => value === body.status,
+    );
+    const hasPriority = "priority" in body;
+    const priority = Object.values(TaskPriority).find(
+      (value) => value === body.priority,
+    );
+    const hasAssignee = "assigneeId" in body;
+    const assigneeId =
+      typeof body.assigneeId === "string" && body.assigneeId.trim()
+        ? body.assigneeId.trim()
+        : body.assigneeId === null || body.assigneeId === ""
+          ? null
+          : undefined;
+    const hasStartDate = "startDate" in body;
+    const startDate = hasStartDate ? parseDateOnly(body.startDate) : undefined;
+    const hasDueDate = "dueDate" in body;
+    const dueDate = hasDueDate ? parseDateOnly(body.dueDate) : undefined;
+    const hasEditableField =
+      hasTitle ||
+      hasDescription ||
+      hasStatus ||
+      hasPriority ||
+      hasAssignee ||
+      hasStartDate ||
+      hasDueDate;
+
+    if (
+      hasUnknownField ||
+      !hasEditableField ||
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1 ||
+      (hasTitle && (!title || title.length > 200)) ||
+      (hasDescription &&
+        description !== null &&
+        (typeof description !== "string" || description.length > 5000)) ||
+      (hasStatus && !status) ||
+      (hasPriority && !priority) ||
+      (hasAssignee && assigneeId === undefined) ||
+      (hasStartDate && startDate === undefined) ||
+      (hasDueDate && dueDate === undefined)
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide editable task fields with a title up to 200 characters, description up to 5000 characters, valid status, priority and dates, and a positive expectedVersion.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const current = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: {
+          id: true,
+          title: true,
+          description: true,
+          status: true,
+          priority: true,
+          assigneeId: true,
+          startDate: true,
+          dueDate: true,
+          completedAt: true,
+          version: true,
+        },
+      });
+      if (!current) return { kind: "not-found" as const };
+      if (current.version !== expectedVersion)
+        return {
+          kind: "conflict" as const,
+          currentVersion: current.version,
+        };
+
+      const nextStartDate = hasStartDate ? startDate! : current.startDate;
+      const nextDueDate = hasDueDate ? dueDate! : current.dueDate;
+      if (
+        nextStartDate &&
+        nextDueDate &&
+        nextStartDate.getTime() > nextDueDate.getTime()
+      )
+        return { kind: "invalid-dates" as const };
+
+      if (
+        hasAssignee &&
+        assigneeId !== null &&
+        assigneeId !== current.assigneeId
+      ) {
+        const assignee = await tx.projectMembership.findFirst({
+          where: {
+            organizationId,
+            projectId,
+            userId: assigneeId,
+            member: { status: MembershipStatus.ACTIVE },
+          },
+          select: { id: true },
+        });
+        if (!assignee) return { kind: "invalid-assignee" as const };
+      }
+
+      const changes: Record<
+        string,
+        { from: string | null; to: string | null }
+      > = {};
+      const updateData: {
+        title?: string;
+        description?: string | null;
+        status?: TaskStatus;
+        priority?: TaskPriority;
+        assigneeId?: string | null;
+        startDate?: Date | null;
+        dueDate?: Date | null;
+        completedAt?: Date | null;
+        version: { increment: number };
+      } = { version: { increment: 1 } };
+
+      if (hasTitle && title !== current.title) {
+        updateData.title = title!;
+        changes.title = { from: current.title, to: title! };
+      }
+      if (hasDescription && description !== current.description) {
+        updateData.description = description as string | null;
+        changes.description = {
+          from: current.description,
+          to: description as string | null,
+        };
+      }
+      if (hasStatus && status !== current.status) {
+        updateData.status = status!;
+        updateData.completedAt = status === TaskStatus.DONE ? new Date() : null;
+        changes.status = { from: current.status, to: status! };
+      }
+      if (hasPriority && priority !== current.priority) {
+        updateData.priority = priority!;
+        changes.priority = { from: current.priority, to: priority! };
+      }
+      if (hasAssignee && assigneeId !== current.assigneeId) {
+        updateData.assigneeId = assigneeId!;
+        changes.assigneeId = {
+          from: current.assigneeId,
+          to: assigneeId!,
+        };
+      }
+      if (
+        hasStartDate &&
+        (startDate?.getTime() ?? null) !==
+          (current.startDate?.getTime() ?? null)
+      ) {
+        updateData.startDate = startDate!;
+        changes.startDate = {
+          from: current.startDate?.toISOString() ?? null,
+          to: startDate?.toISOString() ?? null,
+        };
+      }
+      if (
+        hasDueDate &&
+        (dueDate?.getTime() ?? null) !== (current.dueDate?.getTime() ?? null)
+      ) {
+        updateData.dueDate = dueDate!;
+        changes.dueDate = {
+          from: current.dueDate?.toISOString() ?? null,
+          to: dueDate?.toISOString() ?? null,
+        };
+      }
+
+      if (Object.keys(changes).length === 0)
+        return { kind: "unchanged" as const, version: current.version };
+
+      const updated = await tx.task.updateMany({
+        where: {
+          id: taskId,
+          organizationId,
+          projectId,
+          version: expectedVersion,
+        },
+        data: updateData,
+      });
+      if (updated.count !== 1) {
+        const latest = await tx.task.findFirst({
+          where: { id: taskId, organizationId, projectId },
+          select: { version: true },
+        });
+        return {
+          kind: "conflict" as const,
+          currentVersion: latest?.version,
+        };
+      }
+
+      const task = await tx.task.findFirstOrThrow({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true, version: true, updatedAt: true },
+      });
+      await tx.activityEvent.create({
+        data: {
+          organizationId,
+          actorId: auth.userId,
+          projectId,
+          taskId,
+          action: ActivityAction.TASK_UPDATED,
+          details: { changes, version: task.version },
+        },
+      });
+      if ("assigneeId" in changes) {
+        await tx.activityEvent.create({
+          data: {
+            organizationId,
+            actorId: auth.userId,
+            projectId,
+            taskId,
+            action: ActivityAction.TASK_ASSIGNED,
+            details: {
+              previousAssigneeId: current.assigneeId,
+              assigneeId,
+              version: task.version,
+            },
+          },
+        });
+      }
+      if (changes.status?.to === TaskStatus.DONE) {
+        await tx.activityEvent.create({
+          data: {
+            organizationId,
+            actorId: auth.userId,
+            projectId,
+            taskId,
+            action: ActivityAction.TASK_COMPLETED,
+            details: { version: task.version },
+          },
+        });
+      }
+      return { kind: "updated" as const, task };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "TASK_NOT_FOUND",
+          message: "The requested task was not found.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "conflict") {
+      res.status(409).json({
+        error: {
+          code: "VERSION_CONFLICT",
+          message:
+            "The task changed since it was loaded. Refresh and retry with the latest version.",
+          currentVersion: result.currentVersion,
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "invalid-dates") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_TASK_DATES",
+          message: "The due date must be on or after the start date.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "invalid-assignee") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_ASSIGNEE",
+          message: "The assignee must be an active member of this project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({
+      data: {
+        task: {
+          id: taskId,
+          version:
+            result.kind === "updated" ? result.task.version : result.version,
+          ...(result.kind === "updated"
+            ? { updatedAt: result.task.updatedAt }
+            : {}),
+        },
+      },
+    });
+  },
+);
+
+taskRouter.post(
+  "/:organizationId/projects/:projectId/tasks/:taskId/subtasks",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const bodyValue: unknown = req.body;
+    if (
+      typeof bodyValue !== "object" ||
+      bodyValue === null ||
+      Array.isArray(bodyValue)
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "A subtask payload is required.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const body = bodyValue as Record<string, unknown>;
+    const hasUnknownField = Object.keys(body).some(
+      (field) => !["title", "assigneeId"].includes(field),
+    );
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    const assigneeId =
+      typeof body.assigneeId === "string" && body.assigneeId.trim()
+        ? body.assigneeId.trim()
+        : body.assigneeId === undefined ||
+            body.assigneeId === null ||
+            body.assigneeId === ""
+          ? null
+          : undefined;
+    if (
+      hasUnknownField ||
+      !title ||
+      title.length > 200 ||
+      assigneeId === undefined
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide a subtask title up to 200 characters and valid assigneeId.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const parent = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true, title: true, parentId: true },
+      });
+      if (!parent) return { kind: "not-found" as const };
+      if (parent.parentId !== null) return { kind: "nested" as const };
+
+      if (assigneeId) {
+        const membership = await tx.projectMembership.findFirst({
+          where: {
+            organizationId,
+            projectId,
+            userId: assigneeId,
+            member: { status: MembershipStatus.ACTIVE },
+          },
+          select: { id: true },
+        });
+        if (!membership) return { kind: "invalid-assignee" as const };
+      }
+
+      const highestPosition = await tx.task.aggregate({
+        where: { organizationId, projectId, parentId: taskId },
+        _max: { position: true },
+      });
+      const subtask = await tx.task.create({
+        data: {
+          organizationId,
+          projectId,
+          parentId: taskId,
+          assigneeId,
+          createdById: auth.userId,
+          title,
+          status: TaskStatus.TODO,
+          priority: TaskPriority.NORMAL,
+          position: (highestPosition._max.position ?? -1) + 1,
+        },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          priority: true,
+          dueDate: true,
+          version: true,
+          assignee: {
+            select: { user: { select: { id: true, name: true, email: true } } },
+          },
+        },
+      });
+      await tx.activityEvent.createMany({
+        data: [
+          {
+            organizationId,
+            actorId: auth.userId,
+            projectId,
+            taskId: subtask.id,
+            action: ActivityAction.TASK_CREATED,
+            details: { title: subtask.title, parentTaskId: taskId },
+          },
+          {
+            organizationId,
+            actorId: auth.userId,
+            projectId,
+            taskId,
+            action: ActivityAction.TASK_UPDATED,
+            details: {
+              subtaskCreated: { id: subtask.id, title: subtask.title },
+            },
+          },
+        ],
+      });
+      return {
+        kind: "created" as const,
+        subtask: { ...subtask, assignee: subtask.assignee?.user ?? null },
+      };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "TASK_NOT_FOUND",
+          message: "The parent task was not found in this project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "nested") {
+      res.status(400).json({
+        error: {
+          code: "NESTED_SUBTASK_NOT_ALLOWED",
+          message: "Subtasks can only be added to a parent task.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "invalid-assignee") {
+      res.status(400).json({
+        error: {
+          code: "INVALID_ASSIGNEE",
+          message: "The assignee must be an active member of this project.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(201).json({ data: { subtask: result.subtask } });
+  },
+);
+
+taskRouter.patch(
+  "/:organizationId/projects/:projectId/tasks/:taskId/subtasks/:subtaskId/status",
+  requireAuth,
+  requireOrganization,
+  async (req, res) => {
+    const auth = res.locals.auth as AuthContext;
+    const organizationId = param(req, "organizationId");
+    const projectId = param(req, "projectId");
+    const taskId = param(req, "taskId");
+    const subtaskId = param(req, "subtaskId");
+    const access = await projectAccess(auth, organizationId, projectId, true);
+    if (access !== "allowed") return sendProjectAccessError(access, res);
+
+    const bodyValue: unknown = req.body;
+    if (
+      typeof bodyValue !== "object" ||
+      bodyValue === null ||
+      Array.isArray(bodyValue)
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message: "A subtask status payload is required.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    const body = bodyValue as Record<string, unknown>;
+    const hasUnknownField = Object.keys(body).some(
+      (field) => !["status", "expectedVersion"].includes(field),
+    );
+    const status =
+      body.status === TaskStatus.TODO || body.status === TaskStatus.DONE
+        ? body.status
+        : undefined;
+    const expectedVersion = body.expectedVersion;
+    if (
+      hasUnknownField ||
+      !status ||
+      typeof expectedVersion !== "number" ||
+      !Number.isSafeInteger(expectedVersion) ||
+      expectedVersion < 1
+    ) {
+      res.status(400).json({
+        error: {
+          code: "INVALID_REQUEST",
+          message:
+            "Provide status TODO or DONE and a positive expectedVersion.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
+      const parent = await tx.task.findFirst({
+        where: { id: taskId, organizationId, projectId },
+        select: { id: true, parentId: true },
+      });
+      if (!parent || parent.parentId !== null)
+        return { kind: "not-found" as const };
+
+      const current = await tx.task.findFirst({
+        where: {
+          id: subtaskId,
+          organizationId,
+          projectId,
+          parentId: taskId,
+        },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          completedAt: true,
+          version: true,
+          updatedAt: true,
+        },
+      });
+      if (!current) return { kind: "not-found" as const };
+      if (current.version !== expectedVersion)
+        return {
+          kind: "conflict" as const,
+          currentVersion: current.version,
+        };
+      if (current.status === status)
+        return {
+          kind: "unchanged" as const,
+          subtask: {
+            id: current.id,
+            title: current.title,
+            status: current.status,
+            completedAt: current.completedAt,
+            version: current.version,
+            updatedAt: current.updatedAt,
+          },
+        };
+
+      const updated = await tx.task.updateMany({
+        where: {
+          id: subtaskId,
+          organizationId,
+          projectId,
+          parentId: taskId,
+          version: expectedVersion,
+        },
+        data: {
+          status,
+          completedAt: status === TaskStatus.DONE ? new Date() : null,
+          version: { increment: 1 },
+        },
+      });
+      if (updated.count !== 1) {
+        const latest = await tx.task.findFirst({
+          where: {
+            id: subtaskId,
+            organizationId,
+            projectId,
+            parentId: taskId,
+          },
+          select: { version: true },
+        });
+        return {
+          kind: "conflict" as const,
+          currentVersion: latest?.version,
+        };
+      }
+
+      const subtask = await tx.task.findFirstOrThrow({
+        where: {
+          id: subtaskId,
+          organizationId,
+          projectId,
+          parentId: taskId,
+        },
+        select: {
+          id: true,
+          title: true,
+          status: true,
+          completedAt: true,
+          version: true,
+          updatedAt: true,
+        },
+      });
+      await tx.activityEvent.createMany({
+        data: [
+          {
+            organizationId,
+            actorId: auth.userId,
+            projectId,
+            taskId: subtask.id,
+            action:
+              status === TaskStatus.DONE
+                ? ActivityAction.TASK_COMPLETED
+                : ActivityAction.TASK_UPDATED,
+            details: {
+              previousStatus: current.status,
+              status,
+              parentTaskId: taskId,
+              version: subtask.version,
+            },
+          },
+          {
+            organizationId,
+            actorId: auth.userId,
+            projectId,
+            taskId,
+            action: ActivityAction.TASK_UPDATED,
+            details: {
+              subtaskStatusChanged: {
+                id: subtask.id,
+                title: subtask.title,
+                status,
+              },
+            },
+          },
+        ],
+      });
+      return { kind: "updated" as const, subtask };
+    });
+
+    if (result.kind === "not-found") {
+      res.status(404).json({
+        error: {
+          code: "SUBTASK_NOT_FOUND",
+          message: "The subtask was not found under this parent task.",
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    if (result.kind === "conflict") {
+      res.status(409).json({
+        error: {
+          code: "VERSION_CONFLICT",
+          message:
+            "The subtask changed since it was loaded. Refresh and retry with the latest version.",
+          currentVersion: result.currentVersion,
+          requestId: res.locals.requestId,
+        },
+      });
+      return;
+    }
+    res.status(200).json({ data: { subtask: result.subtask } });
+  },
+);
+
 taskRouter.patch(
   "/:organizationId/projects/:projectId/tasks/:taskId/due-date",
   requireAuth,

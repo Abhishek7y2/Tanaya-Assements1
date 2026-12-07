@@ -16,6 +16,10 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
 - `POST /api/v1/organizations/:organizationId/projects` — create a project with optional description/start/due dates (OWNER or PROJECT_MANAGER only).
 - `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks` — list project tasks for organization/project-authorized users, including project metadata and the caller’s update permission for each task.
+- `GET /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId` — read task metadata, assignee, subtasks, counts, and recent task activity for project-authorized users.
+- `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId` — edit task fields with an `expectedVersion`; validates dates and active project-member assignees, records changes transactionally, and returns `409 VERSION_CONFLICT` for stale edits. Project scope is fixed.
+- `POST /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/subtasks` — create a one-level subtask under a parent task, optionally assigned to an active project member; records activity for both tasks.
+- `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/subtasks/:subtaskId/status` — mark a subtask `TODO` or `DONE` with `expectedVersion`; stale updates return `409 VERSION_CONFLICT`.
 - `GET /api/v1/organizations/:organizationId/projects/:projectId/members` — list active project members available for task assignment.
 - `POST /api/v1/organizations/:organizationId/projects/:projectId/tasks` — create a task for a project contributor or manager, including description, project-member assignee, status, priority, and optional start/due dates.
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId/tasks/:taskId/status` — update task status with `expectedVersion`; stale updates return `409 VERSION_CONFLICT`.
@@ -55,4 +59,4 @@ npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```
 
-The service listens on port `4000` by default. Task support is partial: task listing/creation and status changes are implemented, with transactional activity events and optimistic concurrency. Task editing beyond status, comments, attachments, subtasks, milestones, membership-management, and invitation APIs remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.
+The service listens on port `4000` by default. Task support is partial: task listing/creation/editing, status changes, and one-level subtasks are implemented, with transactional activity events and optimistic concurrency. Comments, attachments, broader subtask editing, milestones, membership-management, and invitation APIs remain to be implemented. See [`../../docs/PRD_AND_PROJECT_PLAN.md`](../../docs/PRD_AND_PROJECT_PLAN.md) for the required acceptance criteria.

@@ -350,23 +350,126 @@ describe("authentication and organization authorization", () => {
         version: 6,
       });
 
+      const invalidTaskEditDates = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          startDate: "2026-12-27",
+          dueDate: "2026-12-25",
+          expectedVersion: 6,
+        });
+      expect(invalidTaskEditDates.status).toBe(400);
+      expect(invalidTaskEditDates.body.error.code).toBe("INVALID_TASK_DATES");
+
+      const invalidTaskEditAssignee = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ assigneeId: `missing-user-${suffix}`, expectedVersion: 6 });
+      expect(invalidTaskEditAssignee.status).toBe(400);
+      expect(invalidTaskEditAssignee.body.error.code).toBe("INVALID_ASSIGNEE");
+
+      const invalidTaskEditFields = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: " ", expectedVersion: 6 });
+      expect(invalidTaskEditFields.status).toBe(400);
+
+      const taskEdited = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          title: "Edited task title",
+          description: "Revised release validation notes.",
+          status: "IN_REVIEW",
+          priority: "URGENT",
+          assigneeId: null,
+          startDate: "2026-12-10",
+          dueDate: "2026-12-25",
+          expectedVersion: 6,
+        });
+      expect(taskEdited.status).toBe(200);
+      expect(taskEdited.body.data.task).toMatchObject({
+        id: taskId,
+        version: 7,
+      });
+
+      const taskEditActivity = await prisma.activityEvent.findMany({
+        where: { organizationId: orgA.id, projectId, taskId },
+        orderBy: { createdAt: "desc" },
+        take: 2,
+      });
+      expect(taskEditActivity.map(({ action }) => action)).toEqual(
+        expect.arrayContaining(["TASK_UPDATED", "TASK_ASSIGNED"]),
+      );
+      expect(
+        taskEditActivity.find(({ action }) => action === "TASK_UPDATED")
+          ?.details,
+      ).toMatchObject({
+        version: 7,
+        changes: {
+          title: {
+            from: "Ship task workflow",
+            to: "Edited task title",
+          },
+          status: { from: "DONE", to: "IN_REVIEW" },
+          priority: { from: "HIGH", to: "URGENT" },
+        },
+      });
+
+      const staleTaskEdit = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: "Stale edit must not win", expectedVersion: 6 });
+      expect(staleTaskEdit.status).toBe(409);
+      expect(staleTaskEdit.body.error).toMatchObject({
+        code: "VERSION_CONFLICT",
+        currentVersion: 7,
+      });
+
+      const crossTenantTaskEdit = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: "Cross-tenant edit", expectedVersion: 7 });
+      expect(crossTenantTaskEdit.status).toBe(404);
+
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.VIEWER },
+      });
+      const unauthorizedTaskEdit = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: "Viewer cannot edit", expectedVersion: 7 });
+      expect(unauthorizedTaskEdit.status).toBe(403);
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.CONTRIBUTOR },
+      });
+
       const myTasks = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/tasks`)
         .set("authorization", `Bearer ${memberAccessToken}`);
       expect(myTasks.status).toBe(200);
       expect(myTasks.body.data.summary).toMatchObject({
-        total: 1,
-        completed: 1,
+        total: 0,
+        completed: 0,
         overdue: 0,
       });
-      expect(myTasks.body.data.tasks).toContainEqual(
-        expect.objectContaining({
-          id: taskId,
-          title: "Ship task workflow",
-          canUpdate: true,
-          project: { id: projectId, name: "Tenant-owned project" },
-        }),
-      );
+      expect(myTasks.body.data.tasks).toHaveLength(0);
 
       const ownerMyTasks = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/tasks`)
@@ -379,7 +482,7 @@ describe("authentication and organization authorization", () => {
       expect(dashboard.status).toBe(200);
       expect(dashboard.body.data.summary).toMatchObject({
         totalProjects: 1,
-        completedTasks: 1,
+        completedTasks: 0,
         teamMembers: 2,
         overdueTasks: 0,
         totalTasks: 1,
@@ -388,8 +491,8 @@ describe("authentication and organization authorization", () => {
         expect.objectContaining({
           id: projectId,
           totalTasks: 1,
-          completedTasks: 1,
-          progress: 100,
+          completedTasks: 0,
+          progress: 0,
         }),
       );
 
@@ -403,10 +506,184 @@ describe("authentication and organization authorization", () => {
           name: "Tenant-owned project",
           ownerName: "Test Owner",
           totalTasks: 1,
-          completedTasks: 1,
-          progress: 100,
+          completedTasks: 0,
+          progress: 0,
         }),
       );
+
+      const invalidSubtask = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: " ", assigneeId: member.id });
+      expect(invalidSubtask.status).toBe(400);
+
+      const invalidSubtaskAssignee = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          title: "Invalid subtask assignee",
+          assigneeId: `missing-user-${suffix}`,
+        });
+      expect(invalidSubtaskAssignee.status).toBe(400);
+      expect(invalidSubtaskAssignee.body.error.code).toBe("INVALID_ASSIGNEE");
+
+      const subtaskCreated = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: "Validate task details", assigneeId: member.id });
+      expect(subtaskCreated.status).toBe(201);
+      const subtaskId = subtaskCreated.body.data.subtask.id as string;
+      expect(subtaskCreated.body.data.subtask).toMatchObject({
+        title: "Validate task details",
+        status: "TODO",
+        priority: "NORMAL",
+        dueDate: null,
+        version: 1,
+        assignee: { id: member.id, name: "Test Member" },
+      });
+
+      const crossTenantSubtask = await request(app)
+        .post(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/tasks/${taskId}/subtasks`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: "Cross-tenant subtask" });
+      expect(crossTenantSubtask.status).toBe(404);
+
+      const nestedSubtask = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${subtaskId}/subtasks`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: "Nested subtasks are blocked" });
+      expect(nestedSubtask.status).toBe(400);
+      expect(nestedSubtask.body.error.code).toBe("NESTED_SUBTASK_NOT_ALLOWED");
+
+      const invalidSubtaskStatus = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}/status`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ status: "IN_PROGRESS", expectedVersion: 1 });
+      expect(invalidSubtaskStatus.status).toBe(400);
+
+      const subtaskCompleted = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}/status`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ status: "DONE", expectedVersion: 1 });
+      expect(subtaskCompleted.status).toBe(200);
+      expect(subtaskCompleted.body.data.subtask).toMatchObject({
+        id: subtaskId,
+        status: "DONE",
+        version: 2,
+      });
+      expect(subtaskCompleted.body.data.subtask.completedAt).toBeTruthy();
+
+      const staleSubtaskStatus = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}/status`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ status: "TODO", expectedVersion: 1 });
+      expect(staleSubtaskStatus.status).toBe(409);
+      expect(staleSubtaskStatus.body.error).toMatchObject({
+        code: "VERSION_CONFLICT",
+        currentVersion: 2,
+      });
+
+      const subtaskReopened = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}/status`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ status: "TODO", expectedVersion: 2 });
+      expect(subtaskReopened.status).toBe(200);
+      expect(subtaskReopened.body.data.subtask).toMatchObject({
+        id: subtaskId,
+        status: "TODO",
+        version: 3,
+        completedAt: null,
+      });
+
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.VIEWER },
+      });
+      const unauthorizedSubtaskCreate = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ title: "Viewer cannot add subtasks" });
+      expect(unauthorizedSubtaskCreate.status).toBe(403);
+      const unauthorizedSubtaskStatus = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}/status`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ status: "DONE", expectedVersion: 3 });
+      expect(unauthorizedSubtaskStatus.status).toBe(403);
+      await prisma.projectMembership.update({
+        where: { projectId_userId: { projectId, userId: member.id } },
+        data: { accessRole: ProjectAccessRole.CONTRIBUTOR },
+      });
+      const taskDetails = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(taskDetails.status).toBe(200);
+      expect(taskDetails.body.data.task).toMatchObject({
+        id: taskId,
+        title: "Edited task title",
+        description: "Revised release validation notes.",
+        status: "IN_REVIEW",
+        priority: "URGENT",
+        startDate: "2026-12-10T00:00:00.000Z",
+        dueDate: "2026-12-25T00:00:00.000Z",
+        project: { id: projectId, name: "Tenant-owned project" },
+        assignee: null,
+        createdBy: { id: owner.id, name: "Test Owner" },
+        counts: { subtasks: 1, comments: 0, attachments: 0 },
+        canUpdate: true,
+      });
+      expect(taskDetails.body.data.task.subtasks).toContainEqual(
+        expect.objectContaining({
+          title: "Validate task details",
+          status: "TODO",
+          version: 3,
+          assignee: expect.objectContaining({
+            id: member.id,
+            name: "Test Member",
+          }),
+        }),
+      );
+      expect(taskDetails.body.data.task.activity).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            action: "TASK_CREATED",
+            actor: { id: owner.id, name: "Test Owner" },
+          }),
+          expect.objectContaining({ action: "TASK_COMPLETED" }),
+          expect.objectContaining({ action: "TASK_UPDATED" }),
+          expect.objectContaining({ action: "TASK_ASSIGNED" }),
+        ]),
+      );
+
+      const crossTenantTaskDetails = await request(app)
+        .get(
+          `/api/v1/organizations/${orgB.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(crossTenantTaskDetails.status).toBe(404);
 
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
@@ -420,6 +697,29 @@ describe("authentication and organization authorization", () => {
         .set("authorization", `Bearer ${accessToken}`)
         .send({ name: "Manager-only project" });
       expect(privateProject.status).toBe(201);
+      await prisma.task.create({
+        data: {
+          organizationId: orgA.id,
+          projectId: privateProject.body.data.project.id,
+          parentId: taskId,
+          createdById: owner.id,
+          title: "Do not disclose cross-project subtask",
+          priority: "LOW",
+        },
+      });
+      const taskDetailsAfterPrivateTask = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${taskId}`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(taskDetailsAfterPrivateTask.status).toBe(200);
+      expect(taskDetailsAfterPrivateTask.body.data.task.counts.subtasks).toBe(
+        1,
+      );
+      expect(taskDetailsAfterPrivateTask.body.data.task.subtasks).toEqual([
+        expect.objectContaining({ title: "Validate task details" }),
+      ]);
+
       const memberProjectsAfterPrivateCreate = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);
@@ -475,6 +775,12 @@ describe("authentication and organization authorization", () => {
       });
       await prisma.attachment.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.task.deleteMany({
+        where: {
+          organizationId: { in: [orgA.id, orgB.id] },
+          parentId: { not: null },
+        },
       });
       await prisma.task.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },

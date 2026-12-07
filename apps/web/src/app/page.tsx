@@ -21,12 +21,17 @@ import {
   type ProjectTaskMember,
   type MyTasksData,
   type RecentTask,
+  type CreateSubtaskInput,
+  type TaskDetail,
+  type TaskEditInput,
+  type TaskSubtask,
 } from "../lib/api";
 
 type Screen = "checking" | "login" | "dashboard";
 type WorkspaceView =
   "overview" | "projects" | "tasks" | "board" | "list" | "calendar";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
+type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
 type CreateTaskInput = {
   title: string;
@@ -83,6 +88,18 @@ function statusTone(status: string): string {
   if (status === "IN_PROGRESS" || status === "IN_REVIEW") return "purple";
   if (status === "BLOCKED" || status === "ON_HOLD") return "amber";
   return "slate";
+}
+
+function activityDescription(action: string): string {
+  const descriptions: Record<string, string> = {
+    TASK_CREATED: "created this task",
+    TASK_UPDATED: "updated this task",
+    TASK_ASSIGNED: "changed the assignee",
+    TASK_COMPLETED: "completed this task",
+    COMMENT_ADDED: "added a comment",
+    ATTACHMENT_ADDED: "added an attachment",
+  };
+  return descriptions[action] ?? displayRole(action).toLowerCase();
 }
 
 function dateLabel(value: string | null, emptyLabel = "No due date"): string {
@@ -335,6 +352,10 @@ function Dashboard({
   onLogout,
   onCreateTask,
   onLoadProjectMembers,
+  onLoadTaskDetails,
+  onUpdateTaskDetails,
+  onCreateSubtask,
+  onUpdateSubtaskStatus,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -374,6 +395,17 @@ function Dashboard({
   onLogout: () => void;
   onCreateTask: (projectId: string, task: CreateTaskInput) => Promise<void>;
   onLoadProjectMembers: (projectId: string) => Promise<ProjectTaskMember[]>;
+  onLoadTaskDetails: (task: TaskDetailTarget) => Promise<TaskDetail>;
+  onUpdateTaskDetails: (task: TaskDetail, data: TaskEditInput) => Promise<void>;
+  onCreateSubtask: (
+    task: TaskDetail,
+    data: CreateSubtaskInput,
+  ) => Promise<void>;
+  onUpdateSubtaskStatus: (
+    task: TaskDetail,
+    subtask: TaskSubtask,
+    status: "TODO" | "DONE",
+  ) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -385,6 +417,39 @@ function Dashboard({
   const [query, setQuery] = useState("");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   const [showTaskForm, setShowTaskForm] = useState(false);
+  const [taskDetailTarget, setTaskDetailTarget] =
+    useState<TaskDetailTarget | null>(null);
+  const [taskDetail, setTaskDetail] = useState<TaskDetail | null>(null);
+  const [taskDetailLoading, setTaskDetailLoading] = useState(false);
+  const [taskDetailError, setTaskDetailError] = useState("");
+  const [taskDetailRetry, setTaskDetailRetry] = useState(0);
+  const [taskDetailNotice, setTaskDetailNotice] = useState("");
+  const [taskEditOpen, setTaskEditOpen] = useState(false);
+  const [taskEditTitle, setTaskEditTitle] = useState("");
+  const [taskEditDescription, setTaskEditDescription] = useState("");
+  const [taskEditStatus, setTaskEditStatus] = useState("TODO");
+  const [taskEditPriority, setTaskEditPriority] = useState("NORMAL");
+  const [taskEditAssigneeId, setTaskEditAssigneeId] = useState("");
+  const [taskEditStartDate, setTaskEditStartDate] = useState("");
+  const [taskEditDueDate, setTaskEditDueDate] = useState("");
+  const [taskEditMembers, setTaskEditMembers] = useState<ProjectTaskMember[]>(
+    [],
+  );
+  const [taskEditMembersLoading, setTaskEditMembersLoading] = useState(false);
+  const [taskEditMembersRetry, setTaskEditMembersRetry] = useState(0);
+  const [taskEditMembersError, setTaskEditMembersError] = useState("");
+  const [taskEditSubmitting, setTaskEditSubmitting] = useState(false);
+  const [taskEditError, setTaskEditError] = useState("");
+  const [subtaskFormOpen, setSubtaskFormOpen] = useState(false);
+  const [subtaskTitle, setSubtaskTitle] = useState("");
+  const [subtaskAssigneeId, setSubtaskAssigneeId] = useState("");
+  const [subtaskMembers, setSubtaskMembers] = useState<ProjectTaskMember[]>([]);
+  const [subtaskMembersLoading, setSubtaskMembersLoading] = useState(false);
+  const [subtaskMembersRetry, setSubtaskMembersRetry] = useState(0);
+  const [subtaskMembersError, setSubtaskMembersError] = useState("");
+  const [subtaskSubmitting, setSubtaskSubmitting] = useState(false);
+  const [subtaskError, setSubtaskError] = useState("");
+  const [updatingSubtaskId, setUpdatingSubtaskId] = useState("");
   const [showProjectForm, setShowProjectForm] = useState(false);
   const [projectName, setProjectName] = useState("");
   const [projectDescription, setProjectDescription] = useState("");
@@ -463,6 +528,121 @@ function Dashboard({
       current = false;
     };
   }, [onLoadProjectMembers, showTaskForm, taskProjectId]);
+
+  useEffect(() => {
+    if (!taskDetailTarget) {
+      setTaskDetail(null);
+      setTaskDetailError("");
+      setTaskEditOpen(false);
+      setSubtaskFormOpen(false);
+      setSubtaskTitle("");
+      setSubtaskAssigneeId("");
+      setSubtaskError("");
+      return;
+    }
+    setTaskEditOpen(false);
+    setSubtaskFormOpen(false);
+    setSubtaskTitle("");
+    setSubtaskAssigneeId("");
+    setSubtaskError("");
+    let current = true;
+    setTaskDetail(null);
+    setTaskDetailError("");
+    setTaskDetailLoading(true);
+    onLoadTaskDetails(taskDetailTarget)
+      .then((detail) => {
+        if (current) setTaskDetail(detail);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setTaskDetailError(
+            cause instanceof Error
+              ? cause.message
+              : "Task details could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setTaskDetailLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadTaskDetails, taskDetailRetry, taskDetailTarget]);
+
+  useEffect(() => {
+    if (!taskEditOpen || !taskDetailTarget) {
+      setTaskEditMembers([]);
+      setTaskEditMembersError("");
+      return;
+    }
+    let current = true;
+    setTaskEditMembersLoading(true);
+    setTaskEditMembersError("");
+    onLoadProjectMembers(taskDetailTarget.project.id)
+      .then((members) => {
+        if (current) setTaskEditMembers(members);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setTaskEditMembers([]);
+          setTaskEditMembersError(
+            cause instanceof Error
+              ? cause.message
+              : "Project members could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setTaskEditMembersLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    onLoadProjectMembers,
+    taskDetailTarget,
+    taskEditMembersRetry,
+    taskEditOpen,
+  ]);
+  useEffect(() => {
+    if (!subtaskFormOpen || !taskDetailTarget) {
+      setSubtaskMembers([]);
+      setSubtaskMembersError("");
+      return;
+    }
+    let current = true;
+    setSubtaskMembersLoading(true);
+    setSubtaskMembersError("");
+    onLoadProjectMembers(taskDetailTarget.project.id)
+      .then((members) => {
+        if (current) setSubtaskMembers(members);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setSubtaskMembers([]);
+          setSubtaskMembersError(
+            cause instanceof Error
+              ? cause.message
+              : "Project members could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setSubtaskMembersLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    onLoadProjectMembers,
+    subtaskFormOpen,
+    subtaskMembersRetry,
+    taskDetailTarget,
+  ]);
+  useEffect(() => {
+    setTaskDetailNotice("");
+  }, [taskDetailTarget?.id]);
   const role =
     organizations.find((organization) => organization.id === organizationId)
       ?.role ?? "TEAM_MEMBER";
@@ -761,6 +941,140 @@ function Dashboard({
       );
     } finally {
       setProjectSubmitting(false);
+    }
+  }
+
+  function beginTaskEdit(task: TaskDetail) {
+    setTaskEditTitle(task.title);
+    setTaskEditDescription(task.description ?? "");
+    setTaskEditStatus(task.status);
+    setTaskEditPriority(task.priority);
+    setTaskEditAssigneeId(task.assignee?.id ?? "");
+    setTaskEditStartDate(task.startDate?.slice(0, 10) ?? "");
+    setTaskEditDueDate(task.dueDate?.slice(0, 10) ?? "");
+    setTaskEditError("");
+    setTaskDetailNotice("");
+    setTaskEditOpen(true);
+  }
+
+  async function submitTaskEdit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!taskDetail) return;
+    setTaskEditSubmitting(true);
+    setTaskEditError("");
+    if (
+      taskEditStartDate &&
+      taskEditDueDate &&
+      taskEditDueDate < taskEditStartDate
+    ) {
+      setTaskEditError("Due date must be on or after the start date.");
+      setTaskEditSubmitting(false);
+      return;
+    }
+    if (taskEditMembersError) {
+      setTaskEditError("Reload project members before saving this task.");
+      setTaskEditSubmitting(false);
+      return;
+    }
+    try {
+      await onUpdateTaskDetails(taskDetail, {
+        title: taskEditTitle.trim(),
+        description: taskEditDescription.trim() || null,
+        status: taskEditStatus,
+        priority: taskEditPriority,
+        assigneeId: taskEditAssigneeId || null,
+        startDate: taskEditStartDate || null,
+        dueDate: taskEditDueDate || null,
+      });
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+      setTaskEditOpen(false);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        setTaskEditOpen(false);
+        setTaskDetailNotice(
+          "This task changed elsewhere. The latest details have been loaded; your draft was not saved.",
+        );
+        setTaskDetailRetry((retry) => retry + 1);
+      } else {
+        setTaskEditError(
+          cause instanceof Error ? cause.message : "Task could not be saved.",
+        );
+      }
+    } finally {
+      setTaskEditSubmitting(false);
+    }
+  }
+
+  async function submitSubtask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!taskDetail) return;
+    setSubtaskSubmitting(true);
+    setSubtaskError("");
+    if (subtaskMembersError) {
+      setSubtaskError("Reload project members before adding this subtask.");
+      setSubtaskSubmitting(false);
+      return;
+    }
+    try {
+      await onCreateSubtask(taskDetail, {
+        title: subtaskTitle.trim(),
+        assigneeId: subtaskAssigneeId || null,
+      });
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+      setSubtaskTitle("");
+      setSubtaskAssigneeId("");
+      setSubtaskFormOpen(false);
+      setTaskDetailNotice("Subtask added to the checklist.");
+    } catch (cause) {
+      setSubtaskError(
+        cause instanceof Error ? cause.message : "Subtask could not be added.",
+      );
+    } finally {
+      setSubtaskSubmitting(false);
+    }
+  }
+
+  async function toggleSubtaskCompletion(
+    subtask: TaskSubtask,
+    completed: boolean,
+  ) {
+    if (!taskDetail) return;
+    setUpdatingSubtaskId(subtask.id);
+    setTaskDetailNotice("");
+    try {
+      await onUpdateSubtaskStatus(
+        taskDetail,
+        subtask,
+        completed ? "DONE" : "TODO",
+      );
+      const latest = await onLoadTaskDetails({
+        id: taskDetail.id,
+        project: taskDetail.project,
+      });
+      setTaskDetail(latest);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        setTaskDetailNotice(
+          "This subtask changed elsewhere. The latest details have been loaded.",
+        );
+        setTaskDetailRetry((retry) => retry + 1);
+      } else {
+        setTaskDetailNotice(
+          cause instanceof Error
+            ? cause.message
+            : "Subtask could not be updated.",
+        );
+      }
+    } finally {
+      setUpdatingSubtaskId("");
     }
   }
 
@@ -1443,7 +1757,13 @@ function Dashboard({
                         {filteredTasks.map((task) => (
                           <tr key={task.id}>
                             <td>
-                              <strong>{task.title}</strong>
+                              <button
+                                className="task-title-link"
+                                onClick={() => setTaskDetailTarget(task)}
+                                type="button"
+                              >
+                                {task.title}
+                              </button>
                               <small>
                                 {task.priority.toLowerCase()} priority
                               </small>
@@ -1814,6 +2134,9 @@ function Dashboard({
                               {dayTasks.map((task) => (
                                 <CalendarTaskCard
                                   key={task.id}
+                                  onOpenDetails={(item) =>
+                                    setTaskDetailTarget(item)
+                                  }
                                   onReschedule={(item, dueDate) =>
                                     void rescheduleTask(item, dueDate)
                                   }
@@ -1857,6 +2180,7 @@ function Dashboard({
                         undatedCalendarTasks.map((task) => (
                           <CalendarTaskCard
                             key={task.id}
+                            onOpenDetails={(item) => setTaskDetailTarget(item)}
                             onReschedule={(item, dueDate) =>
                               void rescheduleTask(item, dueDate)
                             }
@@ -2006,7 +2330,15 @@ function Dashboard({
                                     {task.project.name}
                                   </span>
                                 </div>
-                                <h3>{task.title}</h3>
+                                <h3>
+                                  <button
+                                    className="task-title-link"
+                                    onClick={() => setTaskDetailTarget(task)}
+                                    type="button"
+                                  >
+                                    {task.title}
+                                  </button>
+                                </h3>
                                 {task.description && (
                                   <p className="kanban-card-description">
                                     {task.description}
@@ -2297,7 +2629,13 @@ function Dashboard({
                                   />
                                 </td>
                                 <td>
-                                  <strong>{task.title}</strong>
+                                  <button
+                                    className="task-title-link"
+                                    onClick={() => setTaskDetailTarget(task)}
+                                    type="button"
+                                  >
+                                    {task.title}
+                                  </button>
                                   <small>{task.project.name}</small>
                                 </td>
                                 <td>{task.assignee?.name ?? "Unassigned"}</td>
@@ -2549,7 +2887,13 @@ function Dashboard({
                         {filteredAssignedTasks.map((task) => (
                           <tr key={task.id}>
                             <td>
-                              <strong>{task.title}</strong>
+                              <button
+                                className="task-title-link"
+                                onClick={() => setTaskDetailTarget(task)}
+                                type="button"
+                              >
+                                {task.title}
+                              </button>
                               <small>
                                 Updated {relativeTime(task.updatedAt)}
                               </small>
@@ -2934,6 +3278,554 @@ function Dashboard({
           </section>
         </div>
       )}
+
+      {taskDetailTarget && (
+        <div className="modal-backdrop task-detail-backdrop">
+          <section
+            aria-labelledby="task-detail-heading"
+            aria-modal="true"
+            className="task-modal task-detail-modal"
+            role="dialog"
+          >
+            <div className="modal-heading">
+              <div>
+                <span className="login-eyebrow">
+                  {taskEditOpen ? "EDIT TASK" : "TASK DETAILS"}
+                </span>
+                <h2 id="task-detail-heading">
+                  {taskEditOpen
+                    ? "Edit task"
+                    : (taskDetail?.title ?? "Task details")}
+                </h2>
+                <p>
+                  {taskDetail?.project.name ?? taskDetailTarget.project.name}
+                  {taskDetail?.parent &&
+                    ` · Subtask of ${taskDetail.parent.title}`}
+                </p>
+              </div>
+              {taskDetail?.canUpdate && !taskEditOpen && (
+                <button
+                  className="button button-secondary task-detail-edit-button"
+                  onClick={() => beginTaskEdit(taskDetail)}
+                  type="button"
+                >
+                  Edit task
+                </button>
+              )}
+              <button
+                aria-label="Close task details"
+                className="modal-close"
+                onClick={() => setTaskDetailTarget(null)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+
+            {taskDetailLoading ? (
+              <div className="task-detail-message" role="status">
+                Loading task details…
+              </div>
+            ) : taskDetailError ? (
+              <div className="task-detail-message" role="alert">
+                <p>{taskDetailError}</p>
+                <button
+                  className="button button-secondary"
+                  onClick={() => setTaskDetailRetry((retry) => retry + 1)}
+                  type="button"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : taskDetail ? (
+              taskEditOpen ? (
+                <form
+                  className="task-form task-edit-form"
+                  onSubmit={submitTaskEdit}
+                >
+                  {taskDetailNotice && (
+                    <p className="task-detail-notice" role="status">
+                      {taskDetailNotice}
+                    </p>
+                  )}
+                  <div className="task-edit-project">
+                    <span>Project · fixed scope</span>
+                    <strong>{taskDetail.project.name}</strong>
+                    <small>
+                      Project scope and permissions can’t be changed from task
+                      editing.
+                    </small>
+                  </div>
+
+                  <label htmlFor="edit-task-title">Name / title</label>
+                  <input
+                    id="edit-task-title"
+                    maxLength={200}
+                    onChange={(event) => setTaskEditTitle(event.target.value)}
+                    required
+                    value={taskEditTitle}
+                  />
+
+                  <label htmlFor="edit-task-description">Description</label>
+                  <textarea
+                    id="edit-task-description"
+                    maxLength={5000}
+                    onChange={(event) =>
+                      setTaskEditDescription(event.target.value)
+                    }
+                    rows={4}
+                    value={taskEditDescription}
+                  />
+
+                  <div className="form-row">
+                    <div>
+                      <label htmlFor="edit-task-status">Status</label>
+                      <select
+                        id="edit-task-status"
+                        onChange={(event) =>
+                          setTaskEditStatus(event.target.value)
+                        }
+                        value={taskEditStatus}
+                      >
+                        {taskStatuses.map((status) => (
+                          <option key={status} value={status}>
+                            {statusLabel(status)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label htmlFor="edit-task-priority">Priority</label>
+                      <select
+                        id="edit-task-priority"
+                        onChange={(event) =>
+                          setTaskEditPriority(event.target.value)
+                        }
+                        value={taskEditPriority}
+                      >
+                        <option value="LOW">Low</option>
+                        <option value="NORMAL">Normal</option>
+                        <option value="HIGH">High</option>
+                        <option value="URGENT">Urgent</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <label htmlFor="edit-task-assignee">Assignee</label>
+                  <select
+                    disabled={taskEditMembersLoading}
+                    id="edit-task-assignee"
+                    onChange={(event) =>
+                      setTaskEditAssigneeId(event.target.value)
+                    }
+                    value={taskEditAssigneeId}
+                  >
+                    <option value="">Unassigned</option>
+                    {taskDetail.assignee &&
+                      !taskEditMembers.some(
+                        (member) => member.id === taskDetail.assignee?.id,
+                      ) && (
+                        <option disabled value={taskDetail.assignee.id}>
+                          {taskDetail.assignee.name} (not an active project
+                          member)
+                        </option>
+                      )}
+                    {taskEditMembers.map((member) => (
+                      <option key={member.id} value={member.id}>
+                        {member.name} · {member.accessRole.toLowerCase()}
+                      </option>
+                    ))}
+                  </select>
+                  {taskEditMembersLoading && (
+                    <p className="form-note">Loading active project members…</p>
+                  )}
+                  {taskEditMembersError && (
+                    <div className="task-edit-member-error" role="alert">
+                      {taskEditMembersError}
+                      <button
+                        className="button button-secondary"
+                        onClick={() =>
+                          setTaskEditMembersRetry((retry) => retry + 1)
+                        }
+                        type="button"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="form-row">
+                    <div>
+                      <label htmlFor="edit-task-start-date">Start date</label>
+                      <input
+                        id="edit-task-start-date"
+                        onChange={(event) =>
+                          setTaskEditStartDate(event.target.value)
+                        }
+                        type="date"
+                        value={taskEditStartDate}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-task-due-date">Due date</label>
+                      <input
+                        id="edit-task-due-date"
+                        onChange={(event) =>
+                          setTaskEditDueDate(event.target.value)
+                        }
+                        type="date"
+                        value={taskEditDueDate}
+                      />
+                    </div>
+                  </div>
+
+                  {taskEditError && (
+                    <p className="form-error" role="alert">
+                      {taskEditError}
+                    </p>
+                  )}
+                  <div className="modal-actions">
+                    <button
+                      className="button button-secondary"
+                      disabled={taskEditSubmitting}
+                      onClick={() => setTaskEditOpen(false)}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      className="button button-primary"
+                      disabled={
+                        taskEditSubmitting ||
+                        taskEditMembersLoading ||
+                        Boolean(taskEditMembersError)
+                      }
+                      type="submit"
+                    >
+                      {taskEditSubmitting ? "Saving…" : "Save changes"}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  {taskDetailNotice && (
+                    <p className="task-detail-notice" role="status">
+                      {taskDetailNotice}
+                    </p>
+                  )}
+                  <div className="task-detail-summary">
+                    <span
+                      className={`status-badge ${statusTone(taskDetail.status)}`}
+                    >
+                      {statusLabel(taskDetail.status)}
+                    </span>
+                    <span
+                      className={`priority-badge priority-${taskDetail.priority.toLowerCase()}`}
+                    >
+                      {displayRole(taskDetail.priority)} priority
+                    </span>
+                    <span className="task-detail-updated">
+                      Updated {relativeTime(taskDetail.updatedAt)}
+                    </span>
+                  </div>
+
+                  <div className="task-detail-grid">
+                    <div className="task-detail-main">
+                      <section className="task-detail-section">
+                        <div className="task-detail-section-heading">
+                          <div>
+                            <h3>Description</h3>
+                            <p>Context and acceptance notes</p>
+                          </div>
+                        </div>
+                        <p className="task-detail-description">
+                          {taskDetail.description || "No description provided."}
+                        </p>
+                      </section>
+
+                      <section className="task-detail-section">
+                        <div className="task-detail-section-heading">
+                          <div>
+                            <h3>Subtasks</h3>
+                            <p>
+                              {
+                                taskDetail.subtasks.filter(
+                                  (subtask) => subtask.status === "DONE",
+                                ).length
+                              }{" "}
+                              of {taskDetail.subtasks.length} completed
+                            </p>
+                          </div>
+                          {taskDetail.canUpdate &&
+                            !taskDetail.parent &&
+                            !subtaskFormOpen && (
+                              <button
+                                className="button button-secondary subtask-add-button"
+                                onClick={() => {
+                                  setSubtaskError("");
+                                  setSubtaskFormOpen(true);
+                                }}
+                                type="button"
+                              >
+                                Add subtask
+                              </button>
+                            )}
+                        </div>
+                        {taskDetail.subtasks.length ? (
+                          <ul className="task-detail-subtasks">
+                            {taskDetail.subtasks.map((subtask) => {
+                              const completed = subtask.status === "DONE";
+                              return (
+                                <li
+                                  className={completed ? "is-complete" : ""}
+                                  key={subtask.id}
+                                >
+                                  {taskDetail.canUpdate ? (
+                                    <input
+                                      aria-label={`Mark ${subtask.title} as ${completed ? "not completed" : "completed"}`}
+                                      checked={completed}
+                                      disabled={
+                                        updatingSubtaskId === subtask.id
+                                      }
+                                      onChange={(event) =>
+                                        void toggleSubtaskCompletion(
+                                          subtask,
+                                          event.target.checked,
+                                        )
+                                      }
+                                      type="checkbox"
+                                    />
+                                  ) : (
+                                    <span
+                                      aria-hidden="true"
+                                      className={`subtask-check${completed ? " is-complete" : ""}`}
+                                    >
+                                      {completed ? "✓" : ""}
+                                    </span>
+                                  )}
+                                  <div>
+                                    <button
+                                      className="task-title-link"
+                                      onClick={() =>
+                                        setTaskDetailTarget({
+                                          id: subtask.id,
+                                          project: taskDetail.project,
+                                        })
+                                      }
+                                      type="button"
+                                    >
+                                      {subtask.title}
+                                    </button>
+                                    <small>
+                                      {subtask.assignee?.name ?? "Unassigned"}
+                                      {" · "}
+                                      {dateLabel(
+                                        subtask.dueDate,
+                                        "No due date",
+                                      )}
+                                    </small>
+                                  </div>
+                                  <span
+                                    className={`status-badge ${statusTone(subtask.status)}`}
+                                  >
+                                    {statusLabel(subtask.status)}
+                                  </span>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        ) : (
+                          <p className="task-detail-empty">
+                            No subtasks are linked to this task.
+                          </p>
+                        )}
+
+                        {subtaskFormOpen &&
+                          taskDetail.canUpdate &&
+                          !taskDetail.parent && (
+                            <form
+                              className="task-form subtask-form"
+                              onSubmit={submitSubtask}
+                            >
+                              <label htmlFor="new-subtask-title">
+                                Subtask title
+                              </label>
+                              <input
+                                id="new-subtask-title"
+                                maxLength={200}
+                                onChange={(event) =>
+                                  setSubtaskTitle(event.target.value)
+                                }
+                                placeholder="What needs to be done?"
+                                required
+                                value={subtaskTitle}
+                              />
+
+                              <label htmlFor="new-subtask-assignee">
+                                Assignee{" "}
+                                <span className="optional-label">optional</span>
+                              </label>
+                              <select
+                                disabled={subtaskMembersLoading}
+                                id="new-subtask-assignee"
+                                onChange={(event) =>
+                                  setSubtaskAssigneeId(event.target.value)
+                                }
+                                value={subtaskAssigneeId}
+                              >
+                                <option value="">Unassigned</option>
+                                {subtaskMembers.map((member) => (
+                                  <option key={member.id} value={member.id}>
+                                    {member.name} ·{" "}
+                                    {member.accessRole.toLowerCase()}
+                                  </option>
+                                ))}
+                              </select>
+                              {subtaskMembersLoading && (
+                                <p className="form-note">
+                                  Loading active project members…
+                                </p>
+                              )}
+                              {subtaskMembersError && (
+                                <div
+                                  className="task-edit-member-error"
+                                  role="alert"
+                                >
+                                  {subtaskMembersError}
+                                  <button
+                                    className="button button-secondary"
+                                    onClick={() =>
+                                      setSubtaskMembersRetry(
+                                        (retry) => retry + 1,
+                                      )
+                                    }
+                                    type="button"
+                                  >
+                                    Retry
+                                  </button>
+                                </div>
+                              )}
+                              {subtaskError && (
+                                <p className="form-error" role="alert">
+                                  {subtaskError}
+                                </p>
+                              )}
+                              <div className="modal-actions">
+                                <button
+                                  className="button button-secondary"
+                                  disabled={subtaskSubmitting}
+                                  onClick={() => setSubtaskFormOpen(false)}
+                                  type="button"
+                                >
+                                  Cancel
+                                </button>
+                                <button
+                                  className="button button-primary"
+                                  disabled={
+                                    subtaskSubmitting ||
+                                    subtaskMembersLoading ||
+                                    Boolean(subtaskMembersError)
+                                  }
+                                  type="submit"
+                                >
+                                  {subtaskSubmitting
+                                    ? "Adding…"
+                                    : "Add subtask"}
+                                </button>
+                              </div>
+                            </form>
+                          )}
+                      </section>
+
+                      <section className="task-detail-section">
+                        <div className="task-detail-section-heading">
+                          <div>
+                            <h3>Recent activity</h3>
+                            <p>Latest task changes and events</p>
+                          </div>
+                        </div>
+                        {taskDetail.activity.length ? (
+                          <ol className="task-detail-timeline">
+                            {taskDetail.activity.map((event) => (
+                              <li key={event.id}>
+                                <span
+                                  aria-hidden="true"
+                                  className="task-detail-timeline-marker"
+                                />
+                                <div>
+                                  <p>
+                                    <strong>
+                                      {event.actor?.name ?? "WorkSphere"}
+                                    </strong>{" "}
+                                    {activityDescription(event.action)}
+                                  </p>
+                                  <time dateTime={event.createdAt}>
+                                    {relativeTime(event.createdAt)}
+                                  </time>
+                                </div>
+                              </li>
+                            ))}
+                          </ol>
+                        ) : (
+                          <p className="task-detail-empty">
+                            No activity has been recorded for this task.
+                          </p>
+                        )}
+                      </section>
+                    </div>
+
+                    <aside
+                      aria-label="Task properties"
+                      className="task-detail-sidebar"
+                    >
+                      <h3>Details &amp; quick reference</h3>
+                      <dl>
+                        <div>
+                          <dt>Assignee</dt>
+                          <dd>
+                            {taskDetail.assignee?.name ?? "Unassigned"}
+                            {taskDetail.assignee && (
+                              <small>{taskDetail.assignee.email}</small>
+                            )}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Start date</dt>
+                          <dd>{dateLabel(taskDetail.startDate, "Not set")}</dd>
+                        </div>
+                        <div>
+                          <dt>Due date</dt>
+                          <dd>{dateLabel(taskDetail.dueDate, "Not set")}</dd>
+                        </div>
+                        <div>
+                          <dt>Created by</dt>
+                          <dd>{taskDetail.createdBy.name}</dd>
+                        </div>
+                        <div>
+                          <dt>Created</dt>
+                          <dd>{dateLabel(taskDetail.createdAt)}</dd>
+                        </div>
+                        <div>
+                          <dt>Comments &amp; files</dt>
+                          <dd>
+                            {taskDetail.counts.comments} comments ·{" "}
+                            {taskDetail.counts.attachments} attachments
+                          </dd>
+                        </div>
+                      </dl>
+                      <p className="task-detail-access-note">
+                        {taskDetail.canUpdate
+                          ? "You can update this task in this project."
+                          : "You have read-only access to this task."}
+                      </p>
+                    </aside>
+                  </div>
+                </>
+              )
+            ) : null}
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -2991,9 +3883,11 @@ function EmptyState({ title, detail }: { title: string; detail: string }) {
 
 function CalendarTaskCard({
   task,
+  onOpenDetails,
   onReschedule,
 }: {
   task: BoardTask;
+  onOpenDetails: (task: TaskDetailTarget) => void;
   onReschedule: (task: DueDateUpdateTarget, dueDate: string | null) => void;
 }) {
   return (
@@ -3007,7 +3901,13 @@ function CalendarTaskCard({
     >
       <div className="calendar-task-heading">
         <span className={`kanban-status-dot ${statusTone(task.status)}`} />
-        <strong>{task.title}</strong>
+        <button
+          className="task-title-link"
+          onClick={() => onOpenDetails(task)}
+          type="button"
+        >
+          {task.title}
+        </button>
       </div>
       <div className="calendar-task-meta">
         <span
@@ -3375,6 +4275,101 @@ export default function Home() {
     [organizationId, token],
   );
 
+  const handleLoadTaskDetails = useCallback(
+    async (task: TaskDetailTarget) => {
+      const response = await api.taskDetails(
+        token,
+        organizationId,
+        task.project.id,
+        task.id,
+      );
+      return response.task;
+    },
+    [organizationId, token],
+  );
+
+  async function handleUpdateTaskDetails(
+    task: TaskDetail,
+    data: TaskEditInput,
+  ) {
+    try {
+      await api.updateTask(
+        token,
+        organizationId,
+        task.project.id,
+        task.id,
+        data,
+        task.version,
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await loadDashboard(token, organizationId);
+        if (view === "tasks") await loadMyTasks(token, organizationId);
+        if (view === "board" || view === "list")
+          await loadBoardTasks(token, organizationId, boardProjectId);
+        if (view === "calendar") await loadCalendarTasks(token, organizationId);
+      }
+      throw cause;
+    }
+
+    await loadDashboard(token, organizationId);
+    if (view === "tasks") await loadMyTasks(token, organizationId);
+    if (view === "board" || view === "list")
+      await loadBoardTasks(token, organizationId, boardProjectId);
+    if (view === "calendar") await loadCalendarTasks(token, organizationId);
+  }
+
+  async function handleCreateSubtask(
+    task: TaskDetail,
+    data: CreateSubtaskInput,
+  ) {
+    await api.createSubtask(
+      token,
+      organizationId,
+      task.project.id,
+      task.id,
+      data,
+    );
+    await loadDashboard(token, organizationId);
+    if (view === "tasks") await loadMyTasks(token, organizationId);
+    if (view === "board" || view === "list")
+      await loadBoardTasks(token, organizationId, boardProjectId);
+    if (view === "calendar") await loadCalendarTasks(token, organizationId);
+  }
+
+  async function handleUpdateSubtaskStatus(
+    task: TaskDetail,
+    subtask: TaskSubtask,
+    status: "TODO" | "DONE",
+  ) {
+    try {
+      await api.updateSubtaskStatus(
+        token,
+        organizationId,
+        task.project.id,
+        task.id,
+        subtask.id,
+        status,
+        subtask.version,
+      );
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await loadDashboard(token, organizationId);
+        if (view === "tasks") await loadMyTasks(token, organizationId);
+        if (view === "board" || view === "list")
+          await loadBoardTasks(token, organizationId, boardProjectId);
+        if (view === "calendar") await loadCalendarTasks(token, organizationId);
+      }
+      throw cause;
+    }
+
+    await loadDashboard(token, organizationId);
+    if (view === "tasks") await loadMyTasks(token, organizationId);
+    if (view === "board" || view === "list")
+      await loadBoardTasks(token, organizationId, boardProjectId);
+    if (view === "calendar") await loadCalendarTasks(token, organizationId);
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -3539,6 +4534,10 @@ export default function Home() {
         onGoOverview={() => setView("overview")}
         onCreateTask={handleCreateTask}
         onLoadProjectMembers={handleLoadProjectMembers}
+        onLoadTaskDetails={handleLoadTaskDetails}
+        onUpdateTaskDetails={handleUpdateTaskDetails}
+        onCreateSubtask={handleCreateSubtask}
+        onUpdateSubtaskStatus={handleUpdateSubtaskStatus}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

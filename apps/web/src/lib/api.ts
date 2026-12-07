@@ -99,6 +99,59 @@ export interface ProjectTaskMember {
   accessRole: string;
 }
 
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  status: string;
+  priority: string;
+  dueDate: string | null;
+  version: number;
+  assignee: { id: string; name: string; email: string } | null;
+}
+
+export interface TaskDetail {
+  id: string;
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  startDate: string | null;
+  dueDate: string | null;
+  completedAt: string | null;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  project: { id: string; name: string };
+  assignee: { id: string; name: string; email: string } | null;
+  createdBy: { id: string; name: string };
+  parent: { id: string; title: string } | null;
+  subtasks: TaskSubtask[];
+  activity: {
+    id: string;
+    action: string;
+    details: unknown;
+    createdAt: string;
+    actor: { id: string; name: string } | null;
+  }[];
+  counts: { subtasks: number; comments: number; attachments: number };
+  canUpdate: boolean;
+}
+
+export interface CreateSubtaskInput {
+  title: string;
+  assigneeId?: string | null;
+}
+
+export interface TaskEditInput {
+  title: string;
+  description: string | null;
+  status: string;
+  priority: string;
+  assigneeId: string | null;
+  startDate: string | null;
+  dueDate: string | null;
+}
+
 export interface AssignedTask extends Omit<RecentTask, "assignee"> {
   completedAt: string | null;
   canUpdate: boolean;
@@ -237,6 +290,61 @@ export const api = {
     return request<{ tasks: BoardTask[] }>(
       `/organizations/${organizationId}/projects/${projectId}/tasks`,
       { token },
+    );
+  },
+  taskDetails(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+  ) {
+    return request<{ task: TaskDetail }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}`,
+      { token },
+    );
+  },
+  updateTask(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    data: TaskEditInput,
+    expectedVersion: number,
+  ) {
+    return request<{ task: Pick<TaskDetail, "id" | "version" | "updatedAt"> }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}`,
+      { token, method: "PATCH", body: { ...data, expectedVersion } },
+    );
+  },
+  createSubtask(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    data: CreateSubtaskInput,
+  ) {
+    return request<{ subtask: TaskSubtask }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/subtasks`,
+      { token, method: "POST", body: data },
+    );
+  },
+  updateSubtaskStatus(
+    token: string,
+    organizationId: string,
+    projectId: string,
+    taskId: string,
+    subtaskId: string,
+    status: "TODO" | "DONE",
+    expectedVersion: number,
+  ) {
+    return request<{
+      subtask: Pick<TaskSubtask, "id" | "title" | "status" | "version"> & {
+        completedAt: string | null;
+        updatedAt: string;
+      };
+    }>(
+      `/organizations/${organizationId}/projects/${projectId}/tasks/${taskId}/subtasks/${subtaskId}/status`,
+      { token, method: "PATCH", body: { status, expectedVersion } },
     );
   },
   projectMembers(token: string, organizationId: string, projectId: string) {
