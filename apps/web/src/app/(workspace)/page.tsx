@@ -10764,6 +10764,7 @@ function CalendarTaskCard({
 }
 
 export default function Home() {
+  const router = useRouter();
   const [screen, setScreen] = useState<Screen>("checking");
   const [inviteToken, setInviteToken] = useState<string | null>(() =>
     typeof window === "undefined"
@@ -12025,6 +12026,15 @@ export default function Home() {
             Your account does not have an active organization. Ask an owner to
             invite you.
           </p>
+          {user.platformRole === "PLATFORM_ADMIN" && (
+            <button
+              className="button button-primary"
+              onClick={() => router.push("/platform")}
+              type="button"
+            >
+              Open platform console
+            </button>
+          )}
           <button
             className="button button-secondary"
             onClick={() => void handleLogout()}
