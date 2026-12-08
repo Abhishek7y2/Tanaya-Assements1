@@ -1,6 +1,7 @@
 import { MembershipStatus, NotificationDeliveryStatus } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
 import { sendEmail } from "./email-provider.js";
+import { notificationEmail } from "./email-templates.js";
 
 export type NotificationProcessingResult =
   "sent" | "already-sent" | "dead" | "not-found";
@@ -62,8 +63,10 @@ export async function processNotificationDelivery(
     if (delivery.channel === "EMAIL") {
       await sendEmail({
         to: recipient.user.email,
-        subject: delivery.notification.title,
-        text: `${delivery.notification.body}\n\nOpen WorkSphere to view details.`,
+        ...notificationEmail({
+          title: delivery.notification.title,
+          body: delivery.notification.body,
+        }),
       });
     }
     // The in-app delivery is represented by the durable notification record

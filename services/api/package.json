@@ -13,13 +13,15 @@
     "start": "node dist/server.js",
     "lint": "eslint src",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
     "db:validate": "prisma validate --schema prisma/schema.prisma",
     "db:generate": "prisma generate --schema prisma/schema.prisma",
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "db:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:seed": "tsx src/seed.ts",
     "provision:platform-admin": "tsx src/provision-platform-admin.ts",
-    "test:integration": "vitest run --config vitest.integration.config.ts"
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "test:integration:coverage": "vitest run --config vitest.integration.config.ts --coverage"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1185.0",
@@ -42,6 +44,7 @@
     "@types/node": "^24.0.0",
     "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^6.0.3",
+    "@vitest/coverage-v8": "^3.2.7",
     "eslint": "^10.16.0",
     "globals": "^16.4.0",
     "prisma": "^6.19.3",

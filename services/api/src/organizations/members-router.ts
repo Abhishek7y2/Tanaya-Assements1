@@ -14,6 +14,7 @@ import {
   type AuthContext,
 } from "../auth/auth-middleware.js";
 import { sendEmail } from "../notifications/email-provider.js";
+import { invitationEmail } from "../notifications/email-templates.js";
 
 export const organizationMembersRouter = Router();
 
@@ -121,8 +122,7 @@ async function sendInvitationEmail(email: string, token: string) {
   try {
     await sendEmail({
       to: email,
-      subject: "You've been invited to WorkSphere",
-      text: `Accept your invitation:\n${origin}/?invite=${token}\n\nThis link expires in 7 days.`,
+      ...invitationEmail({ origin, token }),
     });
   } catch (cause) {
     console.error(
