@@ -118,6 +118,7 @@
       "post": {
         "tags": ["processing"],
         "summary": "Process Task Activity",
+        "description": "Stream-process task activity records (NDJSON/CSV) or a bounded JSON body.\n\nNDJSON and CSV are processed line-by-line as they arrive: records are\nvalidated and counted incrementally and never stored. Whole-document\nJSON (`[...]`, `{...}`, `{\"records\": [...]}`) is accepted only up to\nPROCESSOR_MAX_JSON_BYTES (default 10 MiB); larger JSON payloads are\nrejected with 413 \u2014 send NDJSON or CSV for large files instead.\nCSV support is line-oriented: quoted fields containing embedded\nnewlines are not supported in streaming mode.",
         "operationId": "process_task_activity_process_task_activity_post",
         "parameters": [
           {

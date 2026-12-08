@@ -1961,6 +1961,83 @@
           "response": []
         }
       ]
+    },
+    {
+      "name": "Platform",
+      "item": [
+        {
+          "name": "Platform overview metrics",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/platform/overview",
+              "host": ["{{baseUrl}}"],
+              "path": ["platform", "overview"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List organizations (platform admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/platform/organizations",
+              "host": ["{{baseUrl}}"],
+              "path": ["platform", "organizations"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Organization details (platform admin)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/platform/organizations/:organizationId",
+              "host": ["{{baseUrl}}"],
+              "path": ["platform", "organizations", ":organizationId"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update organization status (platform admin)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/platform/organizations/:organizationId/status",
+              "host": ["{{baseUrl}}"],
+              "path": ["platform", "organizations", ":organizationId", "status"]
+            }
+          },
+          "response": []
+        }
+      ]
     }
   ]
 }

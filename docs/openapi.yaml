@@ -2788,6 +2788,281 @@ paths:
           $ref: "#/components/responses/NotFound"
         409:
           $ref: "#/components/responses/Conflict"
+  /platform/overview:
+    get:
+      operationId: "getplatformOverview"
+      summary: "Platform overview metrics"
+      description: "Requires authenticated user with PLATFORM_ADMIN role."
+      tags:
+        - "Platform"
+      security:
+        - bearerAuth: {}
+
+      parameters: {}
+      responses:
+        200:
+          description: "Platform overview metrics"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  data:
+                    type: "object"
+                    properties:
+                      organizations:
+                        type: "object"
+                        properties:
+                          total:
+                            type: "integer"
+                          active:
+                            type: "integer"
+                          suspended:
+                            type: "integer"
+                      users:
+                        type: "object"
+                        properties:
+                          total:
+                            type: "integer"
+                      projects:
+                        type: "object"
+                        properties:
+                          total:
+                            type: "integer"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+  /platform/organizations:
+    get:
+      operationId: "getplatformOrganizations"
+      summary: "List organizations (platform admin)"
+      description: "Requires authenticated user with PLATFORM_ADMIN role."
+      tags:
+        - "Platform"
+      security:
+        - bearerAuth: {}
+
+      parameters:
+        - name: "limit"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: "offset"
+          in: "query"
+          required: false
+          schema:
+            type: "integer"
+            minimum: 0
+            default: 0
+        - name: "status"
+          in: "query"
+          required: false
+          schema:
+            type: "string"
+            enum:
+              - "ACTIVE"
+              - "SUSPENDED"
+      responses:
+        200:
+          description: "List organizations (platform admin)"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  data:
+                    type: "object"
+                    properties:
+                      organizations:
+                        type: "array"
+                        items:
+                          type: "object"
+                          properties:
+                            id:
+                              type: "string"
+                            name:
+                              type: "string"
+                            slug:
+                              type: "string"
+                            status:
+                              type: "string"
+                              enum:
+                                - "ACTIVE"
+                                - "SUSPENDED"
+                            createdAt:
+                              type: "string"
+                            updatedAt:
+                              type: "string"
+                            counts:
+                              type: "object"
+                              properties:
+                                members:
+                                  type: "integer"
+                                projects:
+                                  type: "integer"
+                                teams:
+                                  type: "integer"
+                            owner:
+                              type:
+                                - "object"
+                                - "null"
+                              properties:
+                                id:
+                                  type: "string"
+                                name:
+                                  type: "string"
+                                email:
+                                  type: "string"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+  /platform/organizations/{organizationId}:
+    get:
+      operationId: "getplatformOrganizationsOrganizationid"
+      summary: "Organization details (platform admin)"
+      description: "Requires authenticated user with PLATFORM_ADMIN role."
+      tags:
+        - "Platform"
+      security:
+        - bearerAuth: {}
+
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Organization details (platform admin)"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  data:
+                    type: "object"
+                    properties:
+                      organization:
+                        type: "object"
+                        properties:
+                          id:
+                            type: "string"
+                          name:
+                            type: "string"
+                          slug:
+                            type: "string"
+                          status:
+                            type: "string"
+                            enum:
+                              - "ACTIVE"
+                              - "SUSPENDED"
+                          createdAt:
+                            type: "string"
+                          updatedAt:
+                            type: "string"
+                          counts:
+                            type: "object"
+                            properties:
+                              members:
+                                type: "integer"
+                              projects:
+                                type: "integer"
+                              teams:
+                                type: "integer"
+                              tasks:
+                                type: "integer"
+                          owner:
+                            type:
+                              - "object"
+                              - "null"
+                            properties:
+                              id:
+                                type: "string"
+                              name:
+                                type: "string"
+                              email:
+                                type: "string"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+  /platform/organizations/{organizationId}/status:
+    patch:
+      operationId: "patchplatformOrganizationsOrganizationidStatus"
+      summary: "Update organization status (platform admin)"
+      description: "Requires authenticated user with PLATFORM_ADMIN role."
+      tags:
+        - "Platform"
+      security:
+        - bearerAuth: {}
+
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: "object"
+              required:
+                - "status"
+              additionalProperties: false
+              properties:
+                status:
+                  type: "string"
+                  enum:
+                    - "ACTIVE"
+                    - "SUSPENDED"
+      responses:
+        200:
+          description: "Update organization status (platform admin)"
+          content:
+            application/json:
+              schema:
+                type: "object"
+                properties:
+                  data:
+                    type: "object"
+                    properties:
+                      organization:
+                        type: "object"
+                        properties:
+                          id:
+                            type: "string"
+                          name:
+                            type: "string"
+                          slug:
+                            type: "string"
+                          status:
+                            type: "string"
+                            enum:
+                              - "ACTIVE"
+                              - "SUSPENDED"
+                          updatedAt:
+                            type: "string"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
 components:
   securitySchemes:
     bearerAuth:

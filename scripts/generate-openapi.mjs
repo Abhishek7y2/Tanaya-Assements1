@@ -471,6 +471,25 @@ const routes = [
     "List organization audit logs",
     "Audit",
   ],
+  ["GET", "/platform/overview", "Platform overview metrics", "Platform"],
+  [
+    "GET",
+    "/platform/organizations",
+    "List organizations (platform admin)",
+    "Platform",
+  ],
+  [
+    "GET",
+    "/platform/organizations/:organizationId",
+    "Organization details (platform admin)",
+    "Platform",
+  ],
+  [
+    "PATCH",
+    "/platform/organizations/:organizationId/status",
+    "Update organization status (platform admin)",
+    "Platform",
+  ],
 ];
 
 function openApiPath(path) {
@@ -501,17 +520,255 @@ function operationId(method, path, index) {
   return `${method.toLowerCase()}${cleaned || index}`;
 }
 
+const platformOperationOverrides = {
+  "GET /platform/overview": {
+    description: "Requires authenticated user with PLATFORM_ADMIN role.",
+    responses: {
+      200: {
+        description: "Platform overview metrics",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                data: {
+                  type: "object",
+                  properties: {
+                    organizations: {
+                      type: "object",
+                      properties: {
+                        total: { type: "integer" },
+                        active: { type: "integer" },
+                        suspended: { type: "integer" },
+                      },
+                    },
+                    users: {
+                      type: "object",
+                      properties: { total: { type: "integer" } },
+                    },
+                    projects: {
+                      type: "object",
+                      properties: { total: { type: "integer" } },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      401: { $ref: "#/components/responses/Unauthorized" },
+      403: { $ref: "#/components/responses/Forbidden" },
+    },
+  },
+  "GET /platform/organizations": {
+    description: "Requires authenticated user with PLATFORM_ADMIN role.",
+    extraParameters: [
+      {
+        name: "limit",
+        in: "query",
+        required: false,
+        schema: { type: "integer", minimum: 1, maximum: 200, default: 50 },
+      },
+      {
+        name: "offset",
+        in: "query",
+        required: false,
+        schema: { type: "integer", minimum: 0, default: 0 },
+      },
+      {
+        name: "status",
+        in: "query",
+        required: false,
+        schema: { type: "string", enum: ["ACTIVE", "SUSPENDED"] },
+      },
+    ],
+    responses: {
+      200: {
+        description: "List organizations (platform admin)",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                data: {
+                  type: "object",
+                  properties: {
+                    organizations: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        properties: {
+                          id: { type: "string" },
+                          name: { type: "string" },
+                          slug: { type: "string" },
+                          status: {
+                            type: "string",
+                            enum: ["ACTIVE", "SUSPENDED"],
+                          },
+                          createdAt: { type: "string" },
+                          updatedAt: { type: "string" },
+                          counts: {
+                            type: "object",
+                            properties: {
+                              members: { type: "integer" },
+                              projects: { type: "integer" },
+                              teams: { type: "integer" },
+                            },
+                          },
+                          owner: {
+                            type: ["object", "null"],
+                            properties: {
+                              id: { type: "string" },
+                              name: { type: "string" },
+                              email: { type: "string" },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      400: { $ref: "#/components/responses/BadRequest" },
+      401: { $ref: "#/components/responses/Unauthorized" },
+      403: { $ref: "#/components/responses/Forbidden" },
+    },
+  },
+  "GET /platform/organizations/:organizationId": {
+    description: "Requires authenticated user with PLATFORM_ADMIN role.",
+    responses: {
+      200: {
+        description: "Organization details (platform admin)",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                data: {
+                  type: "object",
+                  properties: {
+                    organization: {
+                      type: "object",
+                      properties: {
+                        id: { type: "string" },
+                        name: { type: "string" },
+                        slug: { type: "string" },
+                        status: {
+                          type: "string",
+                          enum: ["ACTIVE", "SUSPENDED"],
+                        },
+                        createdAt: { type: "string" },
+                        updatedAt: { type: "string" },
+                        counts: {
+                          type: "object",
+                          properties: {
+                            members: { type: "integer" },
+                            projects: { type: "integer" },
+                            teams: { type: "integer" },
+                            tasks: { type: "integer" },
+                          },
+                        },
+                        owner: {
+                          type: ["object", "null"],
+                          properties: {
+                            id: { type: "string" },
+                            name: { type: "string" },
+                            email: { type: "string" },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      401: { $ref: "#/components/responses/Unauthorized" },
+      403: { $ref: "#/components/responses/Forbidden" },
+      404: { $ref: "#/components/responses/NotFound" },
+    },
+  },
+  "PATCH /platform/organizations/:organizationId/status": {
+    description: "Requires authenticated user with PLATFORM_ADMIN role.",
+    requestBody: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: {
+            type: "object",
+            required: ["status"],
+            additionalProperties: false,
+            properties: {
+              status: { type: "string", enum: ["ACTIVE", "SUSPENDED"] },
+            },
+          },
+        },
+      },
+    },
+    responses: {
+      200: {
+        description: "Update organization status (platform admin)",
+        content: {
+          "application/json": {
+            schema: {
+              type: "object",
+              properties: {
+                data: {
+                  type: "object",
+                  properties: {
+                    organization: {
+                      type: "object",
+                      properties: {
+                        id: { type: "string" },
+                        name: { type: "string" },
+                        slug: { type: "string" },
+                        status: {
+                          type: "string",
+                          enum: ["ACTIVE", "SUSPENDED"],
+                        },
+                        updatedAt: { type: "string" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+      400: { $ref: "#/components/responses/BadRequest" },
+      401: { $ref: "#/components/responses/Unauthorized" },
+      403: { $ref: "#/components/responses/Forbidden" },
+      404: { $ref: "#/components/responses/NotFound" },
+    },
+  },
+};
+
 const paths = {};
 for (const [index, [method, expressPath, summary, tag]] of routes.entries()) {
   const path = openApiPath(expressPath);
   paths[path] ??= {};
   const successStatus = method === "POST" ? "201" : "200";
-  paths[path][method.toLowerCase()] = {
+  const override = platformOperationOverrides[`${method} ${expressPath}`];
+  const operation = {
     operationId: operationId(method, expressPath, index),
     summary,
+    ...(override?.description ? { description: override.description } : {}),
     tags: [tag],
-    parameters: parametersFor(expressPath),
-    responses: {
+    ...(override ? { security: [{ bearerAuth: [] }] } : {}),
+    parameters: [
+      ...parametersFor(expressPath),
+      ...(override?.extraParameters ?? []),
+    ],
+    ...(override?.requestBody ? { requestBody: override.requestBody } : {}),
+    responses: override?.responses ?? {
       [successStatus]: {
         description: summary,
         content: {
@@ -527,6 +784,7 @@ for (const [index, [method, expressPath, summary, tag]] of routes.entries()) {
       409: { $ref: "#/components/responses/Conflict" },
     },
   };
+  paths[path][method.toLowerCase()] = operation;
 }
 
 const openapi = {

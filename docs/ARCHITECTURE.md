@@ -58,9 +58,14 @@ submitted by the API.
   requester can access; the export worker renders CSV/JSON into attachment
   storage (30-day expiry).
 - **Realtime**: clients mint a single-use, 60-second SSE ticket, then stream
-  `GET /organizations/:id/events`. The in-process bus replays the last 100
-  events per organization. Limitation: single-instance only — a multi-instance
-  deployment needs a shared pub/sub (e.g. Redis) behind the same ticket flow.
+  `GET /organizations/:id/events`. When `REDIS_URL` is configured, tickets are
+  stored in Redis and consumed once via `GETDEL`, and events are distributed
+  across API instances over Redis Pub/Sub (`worksphere:events:*`) with
+  origin-instance and event-ID deduplication. When `REDIS_URL` is unset, the
+  bus falls back to in-process listeners and an in-memory ticket map. Replay
+  limitation: the 100-event replay buffer and `sinceId` sequence counters are
+  maintained per instance, so cross-instance `sinceId` replay ordering is
+  best-effort rather than globally ordered.
 - **Analytics**: the API sends task snapshots to FastAPI with the shared
   `ANALYTICS_SERVICE_SECRET`. Metric formulas are documented in
   `docs/ANALYTICS_DEFINITIONS.md`.
