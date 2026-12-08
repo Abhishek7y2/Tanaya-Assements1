@@ -27,7 +27,7 @@ realtimeRouter.post(
   requireOrganization,
   async (_req, res) => {
     const auth = res.locals.auth as AuthContext;
-    const { ticket, expiresAt } = createRealtimeTicket(
+    const { ticket, expiresAt } = await createRealtimeTicket(
       auth.userId,
       auth.organizationId!,
     );
@@ -41,7 +41,7 @@ realtimeRouter.get("/:organizationId/events", async (req, res) => {
   const organizationId = param(req, "organizationId");
   const ticketValue = req.query.ticket;
   const ticket = typeof ticketValue === "string" ? ticketValue : "";
-  const session = ticket ? consumeRealtimeTicket(ticket) : null;
+  const session = ticket ? await consumeRealtimeTicket(ticket) : null;
   if (!session || session.organizationId !== organizationId) {
     res.status(401).json({
       error: {

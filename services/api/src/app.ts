@@ -4,6 +4,7 @@ import express, { type ErrorRequestHandler } from "express";
 import helmet from "helmet";
 import { prisma } from "./db/prisma.js";
 import { authRouter, organizationRouter } from "./auth/auth-router.js";
+import { platformRouter } from "./platform/platform-router.js";
 
 export const app = express();
 
@@ -50,6 +51,7 @@ app.get("/api/v1/health/ready", async (_req, res) => {
 
 app.use("/api/v1/auth", authRouter);
 app.use("/api/v1/organizations", organizationRouter);
+app.use("/api/v1/platform", platformRouter);
 
 app.use((_req, res) => {
   res.status(404).json({

@@ -18,6 +18,7 @@
     "db:migrate": "prisma migrate dev --schema prisma/schema.prisma",
     "db:deploy": "prisma migrate deploy --schema prisma/schema.prisma",
     "db:seed": "tsx src/seed.ts",
+    "provision:platform-admin": "tsx src/provision-platform-admin.ts",
     "test:integration": "vitest run --config vitest.integration.config.ts"
   },
   "dependencies": {

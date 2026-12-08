@@ -2,6 +2,7 @@ import type { RequestHandler } from "express";
 import {
   MembershipStatus,
   OrganizationStatus,
+  PlatformRole,
   type OrganizationRole,
 } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
@@ -158,3 +159,22 @@ export function requireOrganizationRole(
     next();
   };
 }
+
+/**
+ * Platform-wide authorization. This is deliberately independent of any
+ * organization role: an organization OWNER is not a platform administrator.
+ */
+export const requirePlatformAdmin: RequestHandler = (_req, res, next) => {
+  const auth = res.locals.auth as AuthContext | undefined;
+  if (!auth || auth.platformRole !== PlatformRole.PLATFORM_ADMIN) {
+    res.status(403).json({
+      error: {
+        code: "PLATFORM_ADMIN_REQUIRED",
+        message: "This action requires a platform administrator.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+  next();
+};
