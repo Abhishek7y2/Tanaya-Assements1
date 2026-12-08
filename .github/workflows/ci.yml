@@ -11,6 +11,8 @@ jobs:
   node-quality:
     name: Node quality, build, and unit tests
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://worksphere:worksphere_local_only@localhost:5432/worksphere?schema=public
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

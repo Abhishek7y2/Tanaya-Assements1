@@ -10,7 +10,7 @@ FROM node:22-alpine AS builder
 WORKDIR /repo
 COPY --from=deps /repo/node_modules ./node_modules
 COPY services/api ./services/api
-RUN cd services/api && npx prisma generate --schema prisma/schema.prisma && npm run build
+RUN cd services/api && npm run build
 
 FROM node:22-alpine AS runner
 WORKDIR /repo
