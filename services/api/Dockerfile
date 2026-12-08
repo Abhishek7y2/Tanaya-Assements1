@@ -10,6 +10,7 @@ FROM node:22-alpine AS builder
 WORKDIR /repo
 COPY --from=deps /repo/node_modules ./node_modules
 COPY services/api ./services/api
+ENV DATABASE_URL=postgresql://worksphere:worksphere@localhost:5432/worksphere?schema=public
 RUN cd services/api && npm run build
 
 FROM node:22-alpine AS runner

@@ -24,6 +24,8 @@ jobs:
       - run: npm run lint --workspace @worksphere/api
       - run: npm run lint --workspace web
       - run: npm run build --workspace @worksphere/api
+      - name: Install Linux lightningcss binary (lockfile generated on Windows)
+        run: npm install --no-save --package-lock=false --legacy-peer-deps lightningcss-linux-x64-gnu@1.32.0
       - run: npm run build --workspace web
       - run: npm test --workspace @worksphere/api
 
@@ -102,6 +104,8 @@ jobs:
       - name: Install Playwright Chromium
         working-directory: apps/web
         run: npx playwright install --with-deps chromium
+      - name: Install Linux lightningcss binary (lockfile generated on Windows)
+        run: npm install --no-save --package-lock=false --legacy-peer-deps lightningcss-linux-x64-gnu@1.32.0
       - name: Run Playwright tests
         working-directory: apps/web
         run: npx playwright test
