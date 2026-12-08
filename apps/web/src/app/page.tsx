@@ -16,6 +16,7 @@ import {
   type AnalyticsData,
   type AssignedTask,
   type ActivityItem,
+  type AuditLogRecord,
   type AuthUser,
   type BoardTask,
   type DashboardData,
@@ -26,6 +27,7 @@ import {
   type Organization,
   type OrganizationInvitation,
   type OrganizationMember,
+  type OrganizationSettings,
   type ProjectMembershipRecord,
   type ProjectRecord,
   type ProjectTaskMember,
@@ -64,7 +66,9 @@ type WorkspaceView =
   | "notifications"
   | "automations"
   | "integrations"
-  | "reports";
+  | "reports"
+  | "settings"
+  | "audit";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -634,6 +638,8 @@ function Dashboard({
   onOpenAutomations,
   onOpenIntegrations,
   onOpenReports,
+  onOpenSettings,
+  onOpenAudit,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -693,6 +699,9 @@ function Dashboard({
   onTestWebhook,
   onRetryWebhookDelivery,
   onLoadExports,
+  onLoadOrganizationSettings,
+  onUpdateOrganizationSettings,
+  onLoadAuditLogs,
   onCreateExport,
   onDownloadExport,
   onDeleteExport,
@@ -730,6 +739,8 @@ function Dashboard({
   onOpenAutomations: () => Promise<void>;
   onOpenIntegrations: () => Promise<void>;
   onOpenReports: () => Promise<void>;
+  onOpenSettings: () => Promise<void>;
+  onOpenAudit: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -898,6 +909,9 @@ function Dashboard({
   onTestWebhook: (webhookId: string) => Promise<void>;
   onRetryWebhookDelivery: (deliveryId: string) => Promise<void>;
   onLoadExports: () => Promise<ExportJobRecord[]>;
+  onLoadOrganizationSettings: () => Promise<OrganizationSettings>;
+  onUpdateOrganizationSettings: (name: string) => Promise<OrganizationSettings>;
+  onLoadAuditLogs: () => Promise<AuditLogRecord[]>;
   onCreateExport: (data: {
     type: string;
     format: string;
@@ -1060,6 +1074,19 @@ function Dashboard({
   const [teamsLoading, setTeamsLoading] = useState(false);
   const [teamsError, setTeamsError] = useState("");
   const [teamsRetry, setTeamsRetry] = useState(0);
+  const [orgSettings, setOrgSettings] = useState<OrganizationSettings | null>(
+    null,
+  );
+  const [orgSettingsLoading, setOrgSettingsLoading] = useState(false);
+  const [orgSettingsError, setOrgSettingsError] = useState("");
+  const [orgSettingsRetry, setOrgSettingsRetry] = useState(0);
+  const [orgSettingsName, setOrgSettingsName] = useState("");
+  const [orgSettingsSaving, setOrgSettingsSaving] = useState(false);
+  const [orgSettingsNotice, setOrgSettingsNotice] = useState("");
+  const [auditLogs, setAuditLogs] = useState<AuditLogRecord[]>([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState("");
+  const [auditRetry, setAuditRetry] = useState(0);
   const [selectedTeamId, setSelectedTeamId] = useState("");
   const [showTeamForm, setShowTeamForm] = useState(false);
   const [editingTeam, setEditingTeam] = useState<TeamRecord | null>(null);
@@ -1622,6 +1649,74 @@ function Dashboard({
   }, [onLoadTeams, teamsRetry, view]);
 
   useEffect(() => {
+    if (view !== "settings") {
+      setOrgSettings(null);
+      setOrgSettingsError("");
+      return;
+    }
+    let current = true;
+    setOrgSettings(null);
+    setOrgSettingsError("");
+    setOrgSettingsNotice("");
+    setOrgSettingsLoading(true);
+    onLoadOrganizationSettings()
+      .then((settings) => {
+        if (current) {
+          setOrgSettings(settings);
+          setOrgSettingsName(settings.organization.name);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setOrgSettings(null);
+          setOrgSettingsError(
+            cause instanceof Error
+              ? cause.message
+              : "Organization settings could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setOrgSettingsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadOrganizationSettings, orgSettingsRetry, view]);
+
+  useEffect(() => {
+    if (view !== "audit") {
+      setAuditLogs([]);
+      setAuditError("");
+      return;
+    }
+    let current = true;
+    setAuditLogs([]);
+    setAuditError("");
+    setAuditLoading(true);
+    onLoadAuditLogs()
+      .then((logs) => {
+        if (current) setAuditLogs(logs);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setAuditLogs([]);
+          setAuditError(
+            cause instanceof Error
+              ? cause.message
+              : "Audit log could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setAuditLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [auditRetry, onLoadAuditLogs, view]);
+
+  useEffect(() => {
     if (view !== "analytics") {
       setAnalyticsData(null);
       setAnalyticsError("");
@@ -1863,6 +1958,7 @@ function Dashboard({
     workflowExecutions[0] ??
     null;
   const workflowsCanManage = role === "OWNER" || role === "PROJECT_MANAGER";
+  const canViewAudit = role === "OWNER" || role === "AUDITOR";
   const teamLeadOptions = (() => {
     const byId = new Map<string, { id: string; name: string; email: string }>();
     for (const member of eligibleTeamMembers) byId.set(member.id, member);
@@ -2435,6 +2531,28 @@ function Dashboard({
       );
     } finally {
       setOrganizationActionId("");
+    }
+  }
+
+  async function saveOrganizationSettings() {
+    const name = orgSettingsName.trim();
+    if (!name || !orgSettings?.canManageSettings || orgSettingsSaving) return;
+    setOrgSettingsSaving(true);
+    setOrgSettingsError("");
+    setOrgSettingsNotice("");
+    try {
+      const updated = await onUpdateOrganizationSettings(name);
+      setOrgSettings(updated);
+      setOrgSettingsName(updated.organization.name);
+      setOrgSettingsNotice("Organization name updated.");
+    } catch (cause: unknown) {
+      setOrgSettingsError(
+        cause instanceof Error
+          ? cause.message
+          : "Organization settings could not be saved.",
+      );
+    } finally {
+      setOrgSettingsSaving(false);
     }
   }
 
@@ -3828,9 +3946,14 @@ function Dashboard({
                 </span>
               )}
             </NavButton>
-            <NavButton disabled>
-              <span className="nav-icon">◷</span>Activity
-            </NavButton>
+            {canViewAudit && (
+              <NavButton
+                active={view === "audit"}
+                onClick={() => void onOpenAudit()}
+              >
+                <span className="nav-icon">◷</span>Audit log
+              </NavButton>
+            )}
             <NavButton
               active={view === "automations"}
               onClick={() => void onOpenAutomations()}
@@ -3854,6 +3977,12 @@ function Dashboard({
               onClick={() => void onOpenReports()}
             >
               <span className="nav-icon">↧</span>Reports
+            </NavButton>
+            <NavButton
+              active={view === "settings"}
+              onClick={() => void onOpenSettings()}
+            >
+              <span className="nav-icon">⚙</span>Settings
             </NavButton>
           </div>
         </nav>
@@ -3894,17 +4023,21 @@ function Dashboard({
             <span>{dashboard.organization.name}</span>
             <span aria-hidden="true">›</span>
             <strong>
-              {view === "projects"
-                ? "Projects"
-                : view === "calendar"
-                  ? "Task calendar"
-                  : view === "board"
-                    ? "Task board"
-                    : view === "list"
-                      ? "Tasks"
-                      : view === "tasks"
-                        ? "My tasks"
-                        : "Overview"}
+              {view === "settings"
+                ? "Settings"
+                : view === "audit"
+                  ? "Audit log"
+                  : view === "projects"
+                    ? "Projects"
+                    : view === "calendar"
+                      ? "Task calendar"
+                      : view === "board"
+                        ? "Task board"
+                        : view === "list"
+                          ? "Tasks"
+                          : view === "tasks"
+                            ? "My tasks"
+                            : "Overview"}
             </strong>
           </div>
           <div className="topbar-actions">
@@ -3939,36 +4072,44 @@ function Dashboard({
             <div>
               <div className="date-chip">
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
-                {view === "projects"
-                  ? "PORTFOLIO"
-                  : view === "reports"
-                    ? "REPORTS"
-                    : view === "integrations"
-                      ? "INTEGRATIONS"
-                      : view === "automations"
-                        ? "AUTOMATIONS"
-                        : view === "notifications"
-                          ? "INBOX"
-                          : view === "analytics"
-                            ? "INSIGHTS"
-                            : view === "teams"
-                              ? "TEAMS"
-                              : view === "members"
-                                ? "MEMBERSHIP"
-                                : view === "milestones"
-                                  ? "MILESTONE TIMELINE"
-                                  : view === "calendar"
-                                    ? "TASK CALENDAR"
-                                    : view === "board"
-                                      ? "TASK BOARD"
-                                      : view === "list"
-                                        ? "TASK LIST"
-                                        : view === "tasks"
-                                          ? "MY WORK"
-                                          : "OVERVIEW"}
+                {view === "settings"
+                  ? "SETTINGS"
+                  : view === "audit"
+                    ? "AUDIT LOG"
+                    : view === "projects"
+                      ? "PORTFOLIO"
+                      : view === "reports"
+                        ? "REPORTS"
+                        : view === "integrations"
+                          ? "INTEGRATIONS"
+                          : view === "automations"
+                            ? "AUTOMATIONS"
+                            : view === "notifications"
+                              ? "INBOX"
+                              : view === "analytics"
+                                ? "INSIGHTS"
+                                : view === "teams"
+                                  ? "TEAMS"
+                                  : view === "members"
+                                    ? "MEMBERSHIP"
+                                    : view === "milestones"
+                                      ? "MILESTONE TIMELINE"
+                                      : view === "calendar"
+                                        ? "TASK CALENDAR"
+                                        : view === "board"
+                                          ? "TASK BOARD"
+                                          : view === "list"
+                                            ? "TASK LIST"
+                                            : view === "tasks"
+                                              ? "MY WORK"
+                                              : "OVERVIEW"}
               </div>
               <h1>
-                {view === "projects" ? (
+                {view === "settings" ? (
+                  "Organization settings"
+                ) : view === "audit" ? (
+                  "Audit log"
+                ) : view === "projects" ? (
                   "Project portfolio"
                 ) : view === "reports" ? (
                   "Reports"
@@ -4001,33 +4142,37 @@ function Dashboard({
                 )}
               </h1>
               <p className="welcome-copy">
-                {view === "projects"
-                  ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "reports"
-                    ? "Download scoped task and activity exports as CSV or JSON."
-                    : view === "integrations"
-                      ? "Outbound signed webhooks and delivery history."
-                      : view === "automations"
-                        ? "Rules that react to task, milestone, and project events."
-                        : view === "notifications"
-                          ? "Assignments, mentions, and task comments that need your attention."
-                          : view === "analytics"
-                            ? "Delivery health, workload, cycle time, and completed work trends."
-                            : view === "teams"
-                              ? "Group people into delivery teams with leads and membership."
-                              : view === "members"
-                                ? "Manage organization access, roles, member status, and invitations."
-                                : view === "milestones"
-                                  ? "Track delivery milestones, owners, dates and linked task progress."
-                                  : view === "calendar"
-                                    ? "See upcoming work and reschedule tasks on the calendar."
-                                    : view === "board"
-                                      ? "Plan and move project work through each stage."
-                                      : view === "list"
-                                        ? "Sort, filter, and update tasks across your project."
-                                        : view === "tasks"
-                                          ? "Your assigned work, due dates and current priorities."
-                                          : "Here&apos;s what&apos;s happening across your workspace today."}
+                {view === "settings"
+                  ? "Workspace identity, slug, and organization details."
+                  : view === "audit"
+                    ? "Security and compliance activity recorded for this organization."
+                    : view === "projects"
+                      ? "Manage project status, owners, timelines and delivery progress."
+                      : view === "reports"
+                        ? "Download scoped task and activity exports as CSV or JSON."
+                        : view === "integrations"
+                          ? "Outbound signed webhooks and delivery history."
+                          : view === "automations"
+                            ? "Rules that react to task, milestone, and project events."
+                            : view === "notifications"
+                              ? "Assignments, mentions, and task comments that need your attention."
+                              : view === "analytics"
+                                ? "Delivery health, workload, cycle time, and completed work trends."
+                                : view === "teams"
+                                  ? "Group people into delivery teams with leads and membership."
+                                  : view === "members"
+                                    ? "Manage organization access, roles, member status, and invitations."
+                                    : view === "milestones"
+                                      ? "Track delivery milestones, owners, dates and linked task progress."
+                                      : view === "calendar"
+                                        ? "See upcoming work and reschedule tasks on the calendar."
+                                        : view === "board"
+                                          ? "Plan and move project work through each stage."
+                                          : view === "list"
+                                            ? "Sort, filter, and update tasks across your project."
+                                            : view === "tasks"
+                                              ? "Your assigned work, due dates and current priorities."
+                                              : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -4225,7 +4370,7 @@ function Dashboard({
                   {taskSummary.total} assigned tasks
                 </span>
               </div>
-            ) : (
+            ) : view === "settings" || view === "audit" ? null : (
               <div className="welcome-actions">
                 <button
                   className={`button button-secondary${onlyOverdue ? " filter-active" : ""}`}
@@ -4246,7 +4391,206 @@ function Dashboard({
             )}
           </div>
 
-          {view === "overview" ? (
+          {view === "settings" ? (
+            <>
+              <section className="stats-grid" aria-label="Organization summary">
+                <PortfolioStat
+                  label="Members"
+                  count={orgSettings?.organization.counts.members ?? 0}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Projects"
+                  count={orgSettings?.organization.counts.projects ?? 0}
+                  tone="blue"
+                />
+                <PortfolioStat
+                  label="Teams"
+                  count={orgSettings?.organization.counts.teams ?? 0}
+                  tone="green"
+                />
+              </section>
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Organization settings</h2>
+                    <p>
+                      Workspace identity and details for{" "}
+                      {dashboard.organization.name}.
+                    </p>
+                  </div>
+                  <span className="panel-kicker">
+                    {orgSettings ? displayRole(orgSettings.role) : ""}
+                  </span>
+                </div>
+                {orgSettingsNotice && (
+                  <p className="task-detail-notice" role="status">
+                    {orgSettingsNotice}
+                  </p>
+                )}
+                {orgSettingsLoading ? (
+                  <div className="task-detail-message" role="status">
+                    Loading organization settings…
+                  </div>
+                ) : !orgSettings ? (
+                  <div className="task-detail-message" role="alert">
+                    <p>
+                      {orgSettingsError ||
+                        "Organization settings could not be loaded."}
+                    </p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setOrgSettingsRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {orgSettingsError && (
+                      <p className="form-error" role="alert">
+                        {orgSettingsError}
+                      </p>
+                    )}
+                    <form
+                      className="settings-form"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void saveOrganizationSettings();
+                      }}
+                    >
+                      <label htmlFor="organization-name">
+                        Organization name
+                      </label>
+                      <input
+                        id="organization-name"
+                        maxLength={120}
+                        disabled={
+                          !orgSettings.canManageSettings || orgSettingsSaving
+                        }
+                        onChange={(event) =>
+                          setOrgSettingsName(event.target.value)
+                        }
+                        value={orgSettingsName}
+                      />
+                      <label htmlFor="organization-slug">Slug</label>
+                      <input
+                        id="organization-slug"
+                        readOnly
+                        value={orgSettings.organization.slug}
+                      />
+                      <p className="form-note">
+                        Status: {orgSettings.organization.status} · Created{" "}
+                        {new Date(
+                          orgSettings.organization.createdAt,
+                        ).toLocaleDateString()}
+                      </p>
+                      {!orgSettings.canManageSettings && (
+                        <p className="form-note">
+                          Only the workspace owner can rename this organization.
+                        </p>
+                      )}
+                      <div>
+                        <button
+                          className="button button-primary"
+                          disabled={
+                            !orgSettings.canManageSettings ||
+                            orgSettingsSaving ||
+                            !orgSettingsName.trim() ||
+                            orgSettingsName.trim() ===
+                              orgSettings.organization.name
+                          }
+                          type="submit"
+                        >
+                          {orgSettingsSaving ? "Saving…" : "Save changes"}
+                        </button>
+                      </div>
+                    </form>
+                  </>
+                )}
+              </section>
+            </>
+          ) : view === "audit" ? (
+            <>
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Audit log</h2>
+                    <p>
+                      Recorded security and management activity for this
+                      organization, newest first.
+                    </p>
+                  </div>
+                  <span className="panel-kicker">
+                    {auditLogs.length} events
+                  </span>
+                </div>
+                {auditLoading ? (
+                  <div className="task-detail-message" role="status">
+                    Loading audit log…
+                  </div>
+                ) : auditError ? (
+                  <div className="task-detail-message" role="alert">
+                    <p>{auditError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setAuditRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : auditLogs.length ? (
+                  <div className="table-scroll">
+                    <table className="data-table">
+                      <thead>
+                        <tr>
+                          <th>When</th>
+                          <th>Actor</th>
+                          <th>Action</th>
+                          <th>Target</th>
+                          <th>Request</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {auditLogs.map((log) => (
+                          <tr key={log.id}>
+                            <td>{new Date(log.createdAt).toLocaleString()}</td>
+                            <td>
+                              {log.actor ? (
+                                <>
+                                  <strong>{log.actor.name}</strong>
+                                  <small>{log.actor.email}</small>
+                                </>
+                              ) : (
+                                "System"
+                              )}
+                            </td>
+                            <td>
+                              <strong>{log.action}</strong>
+                            </td>
+                            <td>
+                              {log.targetType}
+                              {log.targetId ? (
+                                <small>{log.targetId}</small>
+                              ) : null}
+                            </td>
+                            <td>{log.requestId ?? "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <EmptyState
+                    title="No audit events yet"
+                    detail="Management and security activity for this organization will appear here."
+                  />
+                )}
+              </section>
+            </>
+          ) : view === "overview" ? (
             <>
               <section className="stats-grid" aria-label="Workspace summary">
                 <article className="stat-card">
@@ -11480,6 +11824,40 @@ export default function Home() {
     setView("reports");
   }
 
+  const handleLoadOrganizationSettings = useCallback(async () => {
+    return api.organizationSettings(token, organizationId);
+  }, [organizationId, token]);
+
+  async function handleUpdateOrganizationSettings(name: string) {
+    const updated = await api.updateOrganizationSettings(
+      token,
+      organizationId,
+      name,
+    );
+    setOrganizations((current) =>
+      current.map((organization) =>
+        organization.id === organizationId
+          ? { ...organization, name: updated.organization.name }
+          : organization,
+      ),
+    );
+    await loadDashboard(token, organizationId);
+    return updated;
+  }
+
+  async function handleOpenSettings() {
+    setView("settings");
+  }
+
+  const handleLoadAuditLogs = useCallback(async () => {
+    const response = await api.organizationAuditLogs(token, organizationId);
+    return response.auditLogs;
+  }, [organizationId, token]);
+
+  async function handleOpenAudit() {
+    setView("audit");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -11657,6 +12035,8 @@ export default function Home() {
         onOpenAutomations={handleOpenAutomations}
         onOpenIntegrations={handleOpenIntegrations}
         onOpenReports={handleOpenReports}
+        onOpenSettings={handleOpenSettings}
+        onOpenAudit={handleOpenAudit}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -11717,6 +12097,9 @@ export default function Home() {
         onCreateExport={handleCreateExport}
         onDownloadExport={handleDownloadExport}
         onDeleteExport={handleDeleteExport}
+        onLoadOrganizationSettings={handleLoadOrganizationSettings}
+        onUpdateOrganizationSettings={handleUpdateOrganizationSettings}
+        onLoadAuditLogs={handleLoadAuditLogs}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

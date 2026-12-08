@@ -1705,6 +1705,12 @@ h1 span {
   display: grid;
   gap: 9px;
 }
+.settings-form {
+  display: grid;
+  gap: 9px;
+  max-width: 560px;
+}
+.settings-form label,
 .task-form label {
   margin-top: 5px;
   color: #525a6d;
@@ -1713,7 +1719,8 @@ h1 span {
 }
 .task-form input,
 .task-form select,
-.task-form textarea {
+.task-form textarea,
+.settings-form input {
   width: 100%;
   min-height: 38px;
   padding: 9px 10px;
@@ -1731,7 +1738,8 @@ h1 span {
 }
 .task-form input:focus,
 .task-form select:focus,
-.task-form textarea:focus {
+.task-form textarea:focus,
+.settings-form input:focus {
   border-color: #9690ec;
   box-shadow: 0 0 0 3px rgb(113 105 236 / 12%);
 }

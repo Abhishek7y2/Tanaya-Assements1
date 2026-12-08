@@ -21,6 +21,31 @@ export interface Organization {
   role: "OWNER" | "PROJECT_MANAGER" | "TEAM_MEMBER" | "AUDITOR";
 }
 
+export interface OrganizationSettings {
+  organization: {
+    id: string;
+    name: string;
+    slug: string;
+    status: string;
+    createdAt: string;
+    updatedAt: string;
+    counts: { members: number; projects: number; teams: number };
+  };
+  role: string;
+  canManageSettings: boolean;
+}
+
+export interface AuditLogRecord {
+  id: string;
+  action: string;
+  targetType: string;
+  targetId: string | null;
+  requestId: string | null;
+  details: unknown;
+  createdAt: string;
+  actor: { id: string; name: string; email: string } | null;
+}
+
 export interface OrganizationMember {
   userId: string;
   role: string;
@@ -702,6 +727,28 @@ export const api = {
     return request<{ deleted: boolean; id: string }>(
       `/organizations/${organizationId}/teams/${teamId}/members/${userId}`,
       { token, method: "DELETE" },
+    );
+  },
+  organizationSettings(token: string, organizationId: string) {
+    return request<OrganizationSettings>(
+      `/organizations/${organizationId}/settings`,
+      { token },
+    );
+  },
+  updateOrganizationSettings(
+    token: string,
+    organizationId: string,
+    name: string,
+  ) {
+    return request<OrganizationSettings>(
+      `/organizations/${organizationId}/settings`,
+      { token, method: "PATCH", body: { name } },
+    );
+  },
+  organizationAuditLogs(token: string, organizationId: string, limit = 100) {
+    return request<{ auditLogs: AuditLogRecord[] }>(
+      `/organizations/${organizationId}/audit-logs?limit=${limit}`,
+      { token },
     );
   },
   notifications(token: string, organizationId: string, unreadOnly = false) {
