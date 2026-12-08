@@ -1,9 +1,11 @@
+import codecs
 import csv
-import io
 import json
 import os
 import statistics
+import time
 from collections import Counter
+from collections.abc import AsyncIterator, Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -198,60 +200,96 @@ def _parse_datetime(value: Any) -> datetime | None:
     return _aware(parsed)
 
 
-def process_activity_records(records: list[Any]) -> dict[str, Any]:
-    processed = 0
-    skipped = 0
-    errors: list[dict[str, Any]] = []
-    by_action: Counter[str] = Counter()
-    by_status: Counter[str] = Counter()
-    completed = 0
-    cycle_days: list[float] = []
+class _ActivityProcessor:
+    """Incremental processor: feed one record at a time, keep only counters.
 
-    def record_error(index: int, message: str) -> None:
-        nonlocal skipped
-        skipped += 1
-        if len(errors) < 20:
-            errors.append({"index": index, "message": message})
+    Memory is bounded by the number of distinct actions/statuses/due dates,
+    not by the number of records, so NDJSON/CSV streams of any size can be
+    processed without materialising the input.
+    """
 
-    for index, record in enumerate(records):
+    def __init__(self) -> None:
+        self.processed = 0
+        self.skipped = 0
+        self.errors: list[dict[str, Any]] = []
+        self.by_action: Counter[str] = Counter()
+        self.by_status: Counter[str] = Counter()
+        self.completed = 0
+        self._cycle_total = 0.0
+        self._cycle_count = 0
+        self._latest_created_at: datetime | None = None
+        self._open_by_due_date: Counter[datetime] = Counter()
+
+    def record_error(self, index: int, message: str) -> None:
+        self.skipped += 1
+        if len(self.errors) < 20:
+            self.errors.append({"index": index, "message": message})
+
+    def feed(self, record: Any, index: int) -> None:
         if not isinstance(record, dict):
-            record_error(index, "Record must be an object.")
-            continue
+            self.record_error(index, "Record must be an object.")
+            return
         task_id = record.get("taskId") or record.get("task_id") or record.get("id")
         action = record.get("action")
         created_at = _parse_datetime(record.get("createdAt") or record.get("created_at"))
         if not isinstance(task_id, str) or not task_id.strip():
-            record_error(index, "Record taskId is required.")
-            continue
+            self.record_error(index, "Record taskId is required.")
+            return
         if not isinstance(action, str) or not action.strip():
-            record_error(index, "Record action is required.")
-            continue
+            self.record_error(index, "Record action is required.")
+            return
         if created_at is None:
-            record_error(index, "Record createdAt must be an ISO-8601 timestamp.")
-            continue
+            self.record_error(index, "Record createdAt must be an ISO-8601 timestamp.")
+            return
 
-        processed += 1
-        by_action[action] += 1
+        self.processed += 1
+        self.by_action[action] += 1
         status = record.get("status")
         if isinstance(status, str) and status.strip():
-            by_status[status] += 1
+            self.by_status[status] += 1
         if action == "TASK_COMPLETED" or status == "DONE":
-            completed += 1
+            self.completed += 1
+        if self._latest_created_at is None or created_at > self._latest_created_at:
+            self._latest_created_at = created_at
+        due_date = _parse_datetime(record.get("dueDate") or record.get("due_date"))
+        if due_date is not None and status != "DONE":
+            self._open_by_due_date[due_date] += 1
         completed_at = _parse_datetime(record.get("completedAt") or record.get("completed_at"))
         if completed_at is not None:
             delta = (completed_at - created_at).total_seconds() / 86400
             if delta >= 0:
-                cycle_days.append(delta)
+                self._cycle_total += delta
+                self._cycle_count += 1
 
-    return {
-        "processed": processed,
-        "skipped": skipped,
-        "errors": errors,
-        "byAction": dict(by_action),
-        "byStatus": dict(by_status),
-        "completedTasks": completed,
-        "averageCycleDays": round(statistics.fmean(cycle_days), 2) if cycle_days else None,
-    }
+    def result(self) -> dict[str, Any]:
+        overdue = 0
+        if self._latest_created_at is not None:
+            overdue = sum(
+                count
+                for due, count in self._open_by_due_date.items()
+                if due < self._latest_created_at
+            )
+        return {
+            "processed": self.processed,
+            "skipped": self.skipped,
+            "errors": self.errors,
+            "byAction": dict(self.by_action),
+            "byStatus": dict(self.by_status),
+            "completedTasks": self.completed,
+            "averageCycleDays": (
+                round(self._cycle_total / self._cycle_count, 2)
+                if self._cycle_count
+                else None
+            ),
+            "overdueTasks": overdue,
+        }
+
+
+def process_activity_records(records: Iterable[Any]) -> dict[str, Any]:
+    processor = _ActivityProcessor()
+    for index, record in enumerate(records):
+        processor.feed(record, index)
+    return processor.result()
 
 
 @app.get("/health/live", tags=["health"])
@@ -288,68 +326,165 @@ def analytics_compute(payload: AnalyticsRequest) -> dict[str, Any]:
     return {"data": compute_analytics(payload.tasks, now, payload.rangeDays)}
 
 
+def _max_json_bytes() -> int:
+    try:
+        parsed = int(os.getenv("PROCESSOR_MAX_JSON_BYTES", "") or 0)
+    except ValueError:
+        return 10 * 1024 * 1024
+    return parsed if parsed > 0 else 10 * 1024 * 1024
+
+
+async def _iter_body_lines(request: Request) -> AsyncIterator[str]:
+    """Yield body lines incrementally without buffering the whole request."""
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+    buffer = ""
+    async for chunk in request.stream():
+        buffer += decoder.decode(chunk)
+        while "\n" in buffer:
+            line, buffer = buffer.split("\n", 1)
+            yield line.rstrip("\r")
+    buffer += decoder.decode(b"", final=True)
+    if buffer.strip():
+        yield buffer.rstrip("\r")
+
+
 @app.post(
     "/process/task-activity",
     tags=["processing"],
     dependencies=[Depends(require_service_secret)],
 )
 async def process_task_activity(request: Request) -> dict[str, Any]:
-    raw = (await request.body()).decode("utf-8", errors="replace")
-    text = raw.strip()
-    records: list[Any] = []
-    parse_errors: list[dict[str, Any]] = []
+    """Stream-process task activity records (NDJSON/CSV) or a bounded JSON body.
 
-    if text:
-        try:
-            parsed = json.loads(text)
-            if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
-                records = parsed["records"]
-            elif isinstance(parsed, list):
-                records = parsed
-            elif isinstance(parsed, dict):
-                records = [parsed]
-            else:
-                parse_errors.append({"index": 0, "message": "Payload must be a record list."})
-        except json.JSONDecodeError:
-            first_line = next(
-                (line for line in text.splitlines() if line.strip()), ""
+    NDJSON and CSV are processed line-by-line as they arrive: records are
+    validated and counted incrementally and never stored. Whole-document
+    JSON (`[...]`, `{...}`, `{"records": [...]}`) is accepted only up to
+    PROCESSOR_MAX_JSON_BYTES (default 10 MiB); larger JSON payloads are
+    rejected with 413 — send NDJSON or CSV for large files instead.
+    CSV support is line-oriented: quoted fields containing embedded
+    newlines are not supported in streaming mode.
+    """
+    started = time.perf_counter()
+    processor = _ActivityProcessor()
+    received = 0
+    lines = _iter_body_lines(request)
+
+    first_line: str | None = None
+    async for line in lines:
+        if line.strip():
+            first_line = line
+            break
+
+    def finish(mode: str) -> dict[str, Any]:
+        result = processor.result()
+        result["received"] = received
+        result["mode"] = mode
+        result["processingTimeMs"] = round(
+            (time.perf_counter() - started) * 1000, 2
+        )
+        return {"data": result}
+
+    if first_line is None:
+        return finish("empty")
+
+    stripped = first_line.lstrip()
+
+    if stripped.startswith(("[", "{")):
+        # Whole-document JSON mode (bounded), with NDJSON fallback when the
+        # document does not parse as a single JSON value.
+        all_lines = [first_line]
+        total_bytes = len(first_line.encode("utf-8")) + 1
+        if total_bytes > _max_json_bytes():
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "error": {
+                        "code": "PROCESSING_PAYLOAD_TOO_LARGE",
+                        "message": (
+                            "JSON payload exceeds PROCESSOR_MAX_JSON_BYTES; "
+                            "send NDJSON or CSV for large files."
+                        ),
+                    }
+                },
             )
-            if "," in first_line and not first_line.lstrip().startswith(
-                ("{", "[")
-            ):
-                reader = csv.DictReader(io.StringIO(text))
-                headers = {
-                    name.strip() for name in (reader.fieldnames or []) if name
-                }
-                if (
-                    "action" in headers
-                    and bool(headers & {"taskId", "task_id", "id"})
-                    and bool(headers & {"createdAt", "created_at"})
-                ):
-                    records = list(reader)
-                else:
-                    parse_errors.append(
-                        {
-                            "index": 0,
+        async for line in lines:
+            total_bytes += len(line.encode("utf-8")) + 1
+            if total_bytes > _max_json_bytes():
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "error": {
+                            "code": "PROCESSING_PAYLOAD_TOO_LARGE",
                             "message": (
-                                "CSV header must include taskId, action, "
-                                "and createdAt columns."
+                                "JSON payload exceeds PROCESSOR_MAX_JSON_BYTES; "
+                                "send NDJSON or CSV for large files."
                             ),
                         }
-                    )
-            else:
-                for index, line in enumerate(text.splitlines()):
-                    if not line.strip():
-                        continue
-                    try:
-                        records.append(json.loads(line))
-                    except json.JSONDecodeError:
-                        parse_errors.append(
-                            {"index": index, "message": "Invalid JSON line."}
-                        )
+                    },
+                )
+            all_lines.append(line)
+        try:
+            parsed = json.loads("\n".join(all_lines))
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict) and isinstance(parsed.get("records"), list):
+            records = parsed["records"]
+        elif isinstance(parsed, list):
+            records = parsed
+        elif isinstance(parsed, dict):
+            records = [parsed]
+        else:
+            records = None
+        if records is not None:
+            for index, record in enumerate(records):
+                received += 1
+                processor.feed(record, index)
+            return finish("json")
+        for index, line in enumerate(all_lines):
+            if not line.strip():
+                continue
+            received += 1
+            try:
+                processor.feed(json.loads(line), received - 1)
+            except json.JSONDecodeError:
+                processor.record_error(received - 1, "Invalid JSON line.")
+        return finish("ndjson")
 
-    result = process_activity_records(records)
-    result["skipped"] += len(parse_errors)
-    result["errors"] = (parse_errors + result["errors"])[:20]
-    result["received"] = len(records) + len(parse_errors)
-    return {"data": result}
+    if "," in first_line:
+        headers = next(csv.reader([first_line]), [])
+        header_names = {name.strip() for name in headers if name.strip()}
+        if not (
+            "action" in header_names
+            and bool(header_names & {"taskId", "task_id", "id"})
+            and bool(header_names & {"createdAt", "created_at"})
+        ):
+            received += 1
+            processor.record_error(
+                0,
+                "CSV header must include taskId, action, and createdAt columns.",
+            )
+            return finish("csv")
+        async for line in lines:
+            if not line.strip():
+                continue
+            row = next(csv.reader([line]), [])
+            record = dict(zip(headers, row))
+            received += 1
+            processor.feed(record, received - 1)
+        return finish("csv")
+
+    # NDJSON: first line plus the rest of the stream.
+    received += 1
+    try:
+        processor.feed(json.loads(first_line), 0)
+    except json.JSONDecodeError:
+        processor.record_error(0, "Invalid JSON line.")
+    async for line in lines:
+        if not line.strip():
+            continue
+        received += 1
+        try:
+            processor.feed(json.loads(line), received - 1)
+        except json.JSONDecodeError:
+            processor.record_error(received - 1, "Invalid JSON line.")
+    return finish("ndjson")

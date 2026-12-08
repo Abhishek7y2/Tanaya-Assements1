@@ -26,7 +26,7 @@ These definitions are implemented by the FastAPI analytics service and consumed 
 
 ## Activity processing
 
-`POST /process/task-activity` accepts either a JSON list, a JSON object with `records`, or newline-delimited JSON. Each record requires a task identifier, action, and valid ISO-8601 `createdAt`. Malformed records are skipped and reported (first 20 errors) with overall processed/skipped counts. Aggregates include actions, statuses, completions, and average cycle days when completion timestamps are present.
+`POST /process/task-activity` accepts NDJSON and CSV streams (processed line-by-line with bounded memory) or a whole-document JSON list/object/`{"records": [...]}` up to `PROCESSOR_MAX_JSON_BYTES` (default 10 MiB, otherwise HTTP 413). Each record requires a task identifier, action, and valid ISO-8601 `createdAt`. Malformed records are skipped and reported (first 20 errors) with overall processed/skipped counts. Aggregates include actions, statuses, completions, average cycle days when completion timestamps are present, and `overdueTasks`: open records (status not `DONE`) whose `dueDate` is earlier than the latest `createdAt` in the batch. Results also include the detected `mode` (`json|ndjson|csv|empty`) and `processingTimeMs`. Streaming CSV does not support quoted fields containing embedded newlines. Benchmarks: `docs/PROCESSING_BENCHMARK.md`.
 
 ## Service authentication
 

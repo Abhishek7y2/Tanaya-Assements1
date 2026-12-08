@@ -7,7 +7,7 @@ Independently deployable Python/FastAPI service for bounded processing and analy
 - `GET /health/live` — process liveness.
 - `GET /health/ready` — readiness; requires `ANALYTICS_SERVICE_SECRET` (or the explicit local-only `ANALYTICS_ALLOW_UNAUTHENTICATED=1` override).
 - `POST /analytics/compute` — compute summary, workload, project-health, and delivery-trend metrics from an Express-supplied parent-task snapshot.
-- `POST /process/task-activity` — process JSON or NDJSON task-activity records with per-record validation and aggregate counts.
+- `POST /process/task-activity` — stream-process NDJSON/CSV task-activity records (line-by-line, bounded memory) or a size-capped JSON document (`PROCESSOR_MAX_JSON_BYTES`, default 10 MiB, otherwise 413). Returns incremental aggregates including overdue tasks and processing time. See `docs/PROCESSING_BENCHMARK.md`.
 - `/docs` — FastAPI-generated API documentation.
 
 Protected routes require the `X-Analytics-Service-Secret` header matching `ANALYTICS_SERVICE_SECRET`. The browser must not call this service directly; Express authorizes the user, snapshots scoped tasks, and proxies the computed result.

@@ -195,3 +195,73 @@ def test_process_csv_requires_expected_columns(secret):
     assert data["processed"] == 0
     assert data["skipped"] == 1
     assert "CSV header" in data["errors"][0]["message"]
+
+
+def test_process_ndjson_chunked_across_boundaries(secret):
+    chunks = [
+        b'{"taskId":"t1","act',
+        b'ion":"TASK_CREATED","status":"TODO","createdAt":"2026-12-01T00:00:00Z"}\n',
+        (
+            b'{"taskId":"t2","action":"TASK_CREATED","status":"TODO",'
+            b'"createdAt":"2026-12-02T00:00:00Z"}\n'
+        ),
+    ]
+    response = client.post(
+        "/process/task-activity",
+        content=iter(chunks),
+        headers={**secret, "content-type": "application/x-ndjson"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["mode"] == "ndjson"
+    assert data["processed"] == 2
+    assert data["received"] == 2
+    assert data["processingTimeMs"] >= 0
+
+
+def test_process_csv_chunked_across_boundaries(secret):
+    chunks = [
+        b"taskId,action,status,createdAt\nt1,TASK_CRE",
+        b"ATED,TODO,2026-12-01T00:00:00Z\n",
+    ]
+    response = client.post(
+        "/process/task-activity",
+        content=iter(chunks),
+        headers={**secret, "content-type": "text/csv"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["mode"] == "csv"
+    assert data["processed"] == 1
+
+
+def test_process_json_size_policy_rejects_oversized(secret, monkeypatch):
+    monkeypatch.setenv("PROCESSOR_MAX_JSON_BYTES", "64")
+    response = client.post(
+        "/process/task-activity",
+        json={"records": [{"taskId": "t" * 100, "action": "TASK_CREATED"}]},
+        headers=secret,
+    )
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "PROCESSING_PAYLOAD_TOO_LARGE"
+
+
+def test_process_overdue_uses_latest_record_time(secret):
+    body = (
+        '{"taskId":"t1","action":"TASK_CREATED","status":"TODO","createdAt":"2026-12-01T00:00:00Z","dueDate":"2026-12-03T00:00:00Z"}\n'
+        '{"taskId":"t2","action":"TASK_CREATED","status":"TODO","createdAt":"2026-12-10T00:00:00Z","dueDate":"2026-12-20T00:00:00Z"}\n'
+        '{"taskId":"t3","action":"TASK_COMPLETED","status":"DONE","createdAt":"2026-12-10T00:00:00Z","dueDate":"2026-12-01T00:00:00Z","completedAt":"2026-12-10T00:00:00Z"}\n'
+    )
+    response = client.post(
+        "/process/task-activity",
+        content=body,
+        headers={**secret, "content-type": "application/x-ndjson"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["overdueTasks"] == 1
+    assert data["completedTasks"] == 1
