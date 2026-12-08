@@ -4,10 +4,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from "react";
+import { useRouter } from "next/navigation";
 import {
   API_BASE_URL,
   api,
@@ -49,7 +51,7 @@ import {
   type WorkflowActionInput,
   type WorkflowExecutionRecord,
   type WorkflowRuleRecord,
-} from "../lib/api";
+} from "../../lib/api";
 
 type Screen = "checking" | "login" | "dashboard" | "invite";
 type WorkspaceView =
@@ -936,6 +938,7 @@ function Dashboard({
   const [taskDetailLoading, setTaskDetailLoading] = useState(false);
   const [taskDetailError, setTaskDetailError] = useState("");
   const [taskDetailRetry, setTaskDetailRetry] = useState(0);
+  const router = useRouter();
   const [taskDetailNotice, setTaskDetailNotice] = useState("");
   const [taskEditOpen, setTaskEditOpen] = useState(false);
   const [taskEditTitle, setTaskEditTitle] = useState("");
@@ -3984,6 +3987,16 @@ function Dashboard({
             >
               <span className="nav-icon">⚙</span>Settings
             </NavButton>
+            {user.platformRole === "PLATFORM_ADMIN" && (
+              <NavButton
+                active={false}
+                onClick={() => {
+                  router.push("/platform");
+                }}
+              >
+                <span className="nav-icon">♜</span>Platform console
+              </NavButton>
+            )}
           </div>
         </nav>
 
@@ -10760,6 +10773,37 @@ export default function Home() {
   const [view, setView] = useState<WorkspaceView>("overview");
   const [realtimeVersion, setRealtimeVersion] = useState(0);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const deepLinkApplied = useRef(false);
+
+  // Support direct links such as /?view=settings. Backend authorization is
+  // authoritative for every view; this only restores the requested view
+  // after sign-in.
+  useEffect(() => {
+    if (deepLinkApplied.current || !user) return;
+    deepLinkApplied.current = true;
+    const requested = new URLSearchParams(window.location.search).get("view");
+    const allowedViews: WorkspaceView[] = [
+      "overview",
+      "projects",
+      "tasks",
+      "board",
+      "list",
+      "calendar",
+      "milestones",
+      "members",
+      "teams",
+      "analytics",
+      "notifications",
+      "automations",
+      "integrations",
+      "reports",
+      "settings",
+      "audit",
+    ];
+    if (requested && allowedViews.includes(requested as WorkspaceView)) {
+      setView(requested as WorkspaceView);
+    }
+  }, [user]);
   const [token, setToken] = useState("");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState("");

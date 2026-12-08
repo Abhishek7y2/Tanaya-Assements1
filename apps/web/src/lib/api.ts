@@ -35,6 +35,23 @@ export interface OrganizationSettings {
   canManageSettings: boolean;
 }
 
+export interface PlatformOverview {
+  organizations: { total: number; active: number; suspended: number };
+  users: { total: number };
+  projects: { total: number };
+}
+
+export interface PlatformOrganization {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  counts: { members: number; projects: number; teams: number };
+  owner: { id: string; name: string; email: string } | null;
+}
+
 export interface AuditLogRecord {
   id: string;
   action: string;
@@ -744,6 +761,34 @@ export const api = {
       `/organizations/${organizationId}/settings`,
       { token, method: "PATCH", body: { name } },
     );
+  },
+  platformOverview(token: string) {
+    return request<PlatformOverview>("/platform/overview", { token });
+  },
+  platformOrganizations(token: string) {
+    return request<{ organizations: PlatformOrganization[] }>(
+      "/platform/organizations",
+      { token },
+    );
+  },
+  setPlatformOrganizationStatus(
+    token: string,
+    organizationId: string,
+    status: string,
+  ) {
+    return request<{
+      organization: {
+        id: string;
+        name: string;
+        slug: string;
+        status: string;
+        updatedAt: string;
+      };
+    }>(`/platform/organizations/${organizationId}/status`, {
+      token,
+      method: "PATCH",
+      body: { status },
+    });
   },
   organizationAuditLogs(token: string, organizationId: string, limit = 100) {
     return request<{ auditLogs: AuditLogRecord[] }>(
