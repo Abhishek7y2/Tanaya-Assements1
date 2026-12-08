@@ -34,6 +34,7 @@ import { workflowsRouter } from "../organizations/workflows-router.js";
 import { realtimeRouter } from "../organizations/realtime-router.js";
 import { webhooksRouter } from "../organizations/webhooks-router.js";
 import { exportsRouter } from "../organizations/exports-router.js";
+import { organizationSettingsRouter } from "../organizations/settings-router.js";
 import { startWebhookDispatcher } from "../webhooks/webhook-service.js";
 
 startWebhookDispatcher();
@@ -773,6 +774,7 @@ organizationRouter.use(workflowsRouter);
 organizationRouter.use(realtimeRouter);
 organizationRouter.use(webhooksRouter);
 organizationRouter.use(exportsRouter);
+organizationRouter.use(organizationSettingsRouter);
 organizationRouter.use(taskRouter);
 organizationRouter.use(dashboardRouter);
 organizationRouter.get(

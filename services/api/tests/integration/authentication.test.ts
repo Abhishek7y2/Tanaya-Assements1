@@ -2808,4 +2808,155 @@ describe("authentication and organization authorization", () => {
       });
     }
   });
+
+  it("organization settings are owner-managed and audit logs are role-scoped", async () => {
+    const suffix = randomUUID();
+    const password = "integration-only-password-2026";
+    const passwordHash = await hashPassword(password);
+    const organization = await prisma.organization.create({
+      data: {
+        name: `Settings Tenant ${suffix}`,
+        slug: `settings-tenant-${suffix}`,
+      },
+    });
+    const otherOrganization = await prisma.organization.create({
+      data: {
+        name: `Settings Other Tenant ${suffix}`,
+        slug: `settings-other-tenant-${suffix}`,
+      },
+    });
+    const owner = await prisma.user.create({
+      data: {
+        email: `settings-owner-${suffix}@example.test`,
+        name: "Settings Owner",
+        passwordHash,
+      },
+    });
+    const auditor = await prisma.user.create({
+      data: {
+        email: `settings-auditor-${suffix}@example.test`,
+        name: "Settings Auditor",
+        passwordHash,
+      },
+    });
+    const member = await prisma.user.create({
+      data: {
+        email: `settings-member-${suffix}@example.test`,
+        name: "Settings Member",
+        passwordHash,
+      },
+    });
+
+    async function loginToken(email: string): Promise<string> {
+      const login = await request(app)
+        .post("/api/v1/auth/login")
+        .send({ email, password });
+      expect(login.status).toBe(200);
+      return login.body.data.accessToken as string;
+    }
+
+    try {
+      await prisma.membership.createMany({
+        data: [
+          {
+            organizationId: organization.id,
+            userId: owner.id,
+            role: OrganizationRole.OWNER,
+            status: MembershipStatus.ACTIVE,
+          },
+          {
+            organizationId: organization.id,
+            userId: auditor.id,
+            role: OrganizationRole.AUDITOR,
+            status: MembershipStatus.ACTIVE,
+          },
+          {
+            organizationId: organization.id,
+            userId: member.id,
+            role: OrganizationRole.TEAM_MEMBER,
+            status: MembershipStatus.ACTIVE,
+          },
+        ],
+      });
+      const ownerToken = await loginToken(owner.email);
+      const auditorToken = await loginToken(auditor.email);
+      const memberToken = await loginToken(member.email);
+
+      const memberView = await request(app)
+        .get(`/api/v1/organizations/${organization.id}/settings`)
+        .set("authorization", `Bearer ${memberToken}`);
+      expect(memberView.status).toBe(200);
+      expect(memberView.body.data.organization.name).toBe(organization.name);
+      expect(memberView.body.data.organization.counts.members).toBe(3);
+      expect(memberView.body.data.canManageSettings).toBe(false);
+
+      const memberPatch = await request(app)
+        .patch(`/api/v1/organizations/${organization.id}/settings`)
+        .set("authorization", `Bearer ${memberToken}`)
+        .send({ name: "Member Rename Attempt" });
+      expect(memberPatch.status).toBe(403);
+
+      const invalidPatch = await request(app)
+        .patch(`/api/v1/organizations/${organization.id}/settings`)
+        .set("authorization", `Bearer ${ownerToken}`)
+        .send({ name: "   " });
+      expect(invalidPatch.status).toBe(400);
+
+      const renamed = `Renamed Workspace ${suffix}`;
+      const ownerPatch = await request(app)
+        .patch(`/api/v1/organizations/${organization.id}/settings`)
+        .set("authorization", `Bearer ${ownerToken}`)
+        .send({ name: renamed });
+      expect(ownerPatch.status).toBe(200);
+      expect(ownerPatch.body.data.organization.name).toBe(renamed);
+      expect(ownerPatch.body.data.canManageSettings).toBe(true);
+
+      const crossTenant = await request(app)
+        .get(`/api/v1/organizations/${otherOrganization.id}/settings`)
+        .set("authorization", `Bearer ${ownerToken}`);
+      expect([403, 404]).toContain(crossTenant.status);
+
+      const memberAudit = await request(app)
+        .get(`/api/v1/organizations/${organization.id}/audit-logs`)
+        .set("authorization", `Bearer ${memberToken}`);
+      expect(memberAudit.status).toBe(403);
+
+      const ownerAudit = await request(app)
+        .get(`/api/v1/organizations/${organization.id}/audit-logs`)
+        .set("authorization", `Bearer ${ownerToken}`);
+      expect(ownerAudit.status).toBe(200);
+      expect(ownerAudit.body.data.auditLogs).toContainEqual(
+        expect.objectContaining({
+          action: "ORGANIZATION_SETTINGS_UPDATED",
+          targetType: "Organization",
+          targetId: organization.id,
+          actor: expect.objectContaining({ email: owner.email }),
+        }),
+      );
+
+      const auditorAudit = await request(app)
+        .get(
+          `/api/v1/organizations/${organization.id}/audit-logs?action=ORGANIZATION_SETTINGS_UPDATED`,
+        )
+        .set("authorization", `Bearer ${auditorToken}`);
+      expect(auditorAudit.status).toBe(200);
+      expect(auditorAudit.body.data.auditLogs.length).toBeGreaterThan(0);
+    } finally {
+      await prisma.auditLog.deleteMany({
+        where: { organizationId: organization.id },
+      });
+      await prisma.authSession.deleteMany({
+        where: { userId: { in: [owner.id, auditor.id, member.id] } },
+      });
+      await prisma.membership.deleteMany({
+        where: { organizationId: organization.id },
+      });
+      await prisma.organization.deleteMany({
+        where: { id: { in: [organization.id, otherOrganization.id] } },
+      });
+      await prisma.user.deleteMany({
+        where: { id: { in: [owner.id, auditor.id, member.id] } },
+      });
+    }
+  });
 });

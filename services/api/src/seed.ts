@@ -90,6 +90,68 @@ async function seed() {
     },
   });
 
+  const manager = await prisma.user.upsert({
+    where: { email: "pm@tanaya.example" },
+    update: {
+      name: "Tanaya Demo Project Manager",
+    },
+    create: {
+      id: "seed-user-manager",
+      email: "pm@tanaya.example",
+      name: "Tanaya Demo Project Manager",
+      passwordHash: await hashPassword(password),
+    },
+  });
+  await prisma.membership.upsert({
+    where: {
+      userId_organizationId: {
+        userId: manager.id,
+        organizationId: organization.id,
+      },
+    },
+    update: {
+      role: OrganizationRole.PROJECT_MANAGER,
+      status: MembershipStatus.ACTIVE,
+    },
+    create: {
+      id: "seed-membership-manager",
+      organizationId: organization.id,
+      userId: manager.id,
+      role: OrganizationRole.PROJECT_MANAGER,
+    },
+  });
+
+  const auditor = await prisma.user.upsert({
+    where: { email: "auditor@tanaya.example" },
+    update: {
+      name: "Tanaya Demo Auditor",
+    },
+    create: {
+      id: "seed-user-auditor",
+      email: "auditor@tanaya.example",
+      name: "Tanaya Demo Auditor",
+      passwordHash: await hashPassword(password),
+    },
+  });
+  await prisma.membership.upsert({
+    where: {
+      userId_organizationId: {
+        userId: auditor.id,
+        organizationId: organization.id,
+      },
+    },
+    update: {
+      role: OrganizationRole.AUDITOR,
+      status: MembershipStatus.ACTIVE,
+    },
+    create: {
+      id: "seed-membership-auditor",
+      organizationId: organization.id,
+      userId: auditor.id,
+      role: OrganizationRole.AUDITOR,
+    },
+  });
+
   const team = await prisma.team.upsert({
     where: {
       organizationId_name: {
@@ -210,8 +272,12 @@ async function seed() {
   });
 
   console.log("Seeded synthetic WorkSphere workspace: tanaya-demo");
-  console.log("Demo accounts: owner@tanaya.example and member@tanaya.example");
-  console.log("Both accounts use the password provided in SEED_USER_PASSWORD.");
+  console.log(
+    "Demo accounts: owner@tanaya.example, pm@tanaya.example, member@tanaya.example, auditor@tanaya.example",
+  );
+  console.log(
+    "All demo accounts use the password provided in SEED_USER_PASSWORD.",
+  );
 }
 
 seed()
