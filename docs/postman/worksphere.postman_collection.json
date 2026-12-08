@@ -1,0 +1,1966 @@
+{
+  "info": {
+    "_postman_id": "7b5f0c5e-worksphere-local",
+    "name": "WorkSphere Business API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:4000/api/v1"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "API liveness",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/health/live",
+              "host": ["{{baseUrl}}"],
+              "path": ["health", "live"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "API readiness",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/health/ready",
+              "host": ["{{baseUrl}}"],
+              "path": ["health", "ready"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Sign in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/login",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "login"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Rotate refresh token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/refresh",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "refresh"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke session",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/logout",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "logout"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Current user",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/me",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "me"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List current user organizations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/organizations",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "organizations"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Invitations",
+      "item": [
+        {
+          "name": "Validate invitation token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/invitations/validate",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "invitations", "validate"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Accept invitation as signed-in user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/invitations/accept-authenticated",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "invitations", "accept-authenticated"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Accept invitation and create account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/auth/invitations/accept",
+              "host": ["{{baseUrl}}"],
+              "path": ["auth", "invitations", "accept"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List invitations",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/invitations",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "invitations"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create invitation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/invitations",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "invitations"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Resend invitation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/invitations/:invitationId/resend",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "invitations",
+                ":invitationId",
+                "resend"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Revoke invitation",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/invitations/:invitationId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "invitations",
+                ":invitationId"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "item": [
+        {
+          "name": "Organization dashboard",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/dashboard",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "dashboard"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Analytics",
+      "item": [
+        {
+          "name": "Organization analytics via FastAPI",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/analytics",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "analytics"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Projects",
+      "item": [
+        {
+          "name": "List projects",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "projects"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create project",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "projects"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update project",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List project memberships",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/memberships",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "memberships"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add project member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/members",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "members"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Change project member role",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/members/:userId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "members",
+                ":userId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove project member",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/members/:userId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "members",
+                ":userId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List assignable project members",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/members",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "members"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Milestones",
+      "item": [
+        {
+          "name": "List milestones",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/milestones",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "milestones"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create milestone",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/milestones",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "milestones"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update milestone",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/milestones/:milestoneId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "milestones",
+                ":milestoneId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete milestone",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/milestones/:milestoneId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "milestones",
+                ":milestoneId"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Tasks",
+      "item": [
+        {
+          "name": "List my assigned tasks",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/tasks",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "tasks"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List project tasks",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Task details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Edit task",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update task status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/status",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "status"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update task due date",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/due-date",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "due-date"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Bulk update task status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/bulk-status",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                "bulk-status"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create subtask",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/subtasks",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "subtasks"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update subtask completion",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/subtasks/:subtaskId/status",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "subtasks",
+                ":subtaskId",
+                "status"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Comments",
+      "item": [
+        {
+          "name": "List task comments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "comments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create task comment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "comments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Edit task comment",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "comments",
+                ":commentId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete task comment",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "comments",
+                ":commentId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add comment reaction",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId/reactions",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "comments",
+                ":commentId",
+                "reactions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove comment reaction",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/comments/:commentId/reactions",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "comments",
+                ":commentId",
+                "reactions"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Attachments",
+      "item": [
+        {
+          "name": "List task attachments",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "attachments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Upload task attachment",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "attachments"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Download task attachment",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments/:attachmentId/download",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "attachments",
+                ":attachmentId",
+                "download"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete task attachment",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/projects/:projectId/tasks/:taskId/attachments/:attachmentId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "projects",
+                ":projectId",
+                "tasks",
+                ":taskId",
+                "attachments",
+                ":attachmentId"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Members",
+      "item": [
+        {
+          "name": "List organization members",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/members",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "members"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update organization member",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/members/:userId",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "members", ":userId"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Teams",
+      "item": [
+        {
+          "name": "List teams",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/teams",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "teams"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Team details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/teams/:teamId",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "teams", ":teamId"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create team",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/teams",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "teams"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update team",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/teams/:teamId",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "teams", ":teamId"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete team",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/teams/:teamId",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "teams", ":teamId"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Add team member",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/teams/:teamId/members",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "teams",
+                ":teamId",
+                "members"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Remove team member",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/teams/:teamId/members/:userId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "teams",
+                ":teamId",
+                "members",
+                ":userId"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/notifications",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "notifications"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unread notification count",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/notifications/unread-count",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "notifications",
+                "unread-count"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark all notifications read",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/notifications/read-all",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "notifications",
+                "read-all"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark notification read",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/notifications/:notificationId/read",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "notifications",
+                ":notificationId",
+                "read"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Workflows",
+      "item": [
+        {
+          "name": "List workflow rules",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/workflows",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "workflows"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create workflow rule",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/workflows",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "workflows"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update workflow rule",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/workflows/:workflowId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "workflows",
+                ":workflowId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete workflow rule",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/workflows/:workflowId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "workflows",
+                ":workflowId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List workflow executions",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/workflow-executions",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "workflow-executions"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Workflow execution details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/workflow-executions/:executionId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "workflow-executions",
+                ":executionId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retry workflow execution",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/workflow-executions/:executionId/retry",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "workflow-executions",
+                ":executionId",
+                "retry"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Realtime",
+      "item": [
+        {
+          "name": "Mint realtime ticket",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/realtime-tickets",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "realtime-tickets"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Realtime SSE stream",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/events",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "events"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Webhooks",
+      "item": [
+        {
+          "name": "List webhooks",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/webhooks",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "webhooks"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Create webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/webhooks",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "webhooks"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update webhook",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/webhooks/:webhookId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "webhooks",
+                ":webhookId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete webhook",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/webhooks/:webhookId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "webhooks",
+                ":webhookId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Send test webhook",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/webhooks/:webhookId/test",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "webhooks",
+                ":webhookId",
+                "test"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List webhook deliveries",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/webhook-deliveries",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "webhook-deliveries"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Retry webhook delivery",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/webhook-deliveries/:deliveryId/retry",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "webhook-deliveries",
+                ":deliveryId",
+                "retry"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Exports",
+      "item": [
+        {
+          "name": "Create export job",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/exports",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "exports"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "List export jobs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/exports",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "exports"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Export job details",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/exports/:exportId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "exports",
+                ":exportId"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Download export",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/exports/:exportId/download",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "exports",
+                ":exportId",
+                "download"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete export job",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/exports/:exportId",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "organizations",
+                ":organizationId",
+                "exports",
+                ":exportId"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Settings",
+      "item": [
+        {
+          "name": "Organization settings",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "settings"]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update organization settings",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/settings",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "settings"]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Audit",
+      "item": [
+        {
+          "name": "List organization audit logs",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/organizations/:organizationId/audit-logs",
+              "host": ["{{baseUrl}}"],
+              "path": ["organizations", ":organizationId", "audit-logs"]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

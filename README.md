@@ -4,7 +4,7 @@ Multi-tenant project management and workflow automation platform built for the s
 
 ## Status
 
-The repository foundation, tenant-safe PostgreSQL schema/migrations, API authentication, organization/project role checks, and initial project/task endpoints are in place. The first frontend dashboard remains a **static preview using synthetic data**; the FastAPI service has health routes. Signup/invitations, full task collaboration, live dashboard wiring, analytics, and remaining assessment features are still to come. See [`docs/PRD_AND_PROJECT_PLAN.md`](docs/PRD_AND_PROJECT_PLAN.md) for the analyzed requirements, architecture baseline, phased plan, acceptance criteria, and open decisions.
+WorkSphere now has a working core vertical slice: tenant-safe PostgreSQL/Prisma data, authentication and invitations, organizations/teams/members, projects/milestones, tasks/subtasks, threaded comments with mentions/reactions, attachments, notifications with BullMQ email/in-app delivery, workflow automation, signed webhooks, realtime SSE, CSV/JSON exports, and FastAPI analytics. Remaining submission work is tracked in [`docs/assessments/evidence-index.md`](docs/assessments/evidence-index.md) — notably hosted deployment, backup/restore drills, incident reports, broader E2E coverage, and final evidence capture. See [`docs/PRD_AND_PROJECT_PLAN.md`](docs/PRD_AND_PROJECT_PLAN.md) for the analyzed requirements and acceptance criteria.
 
 ## Planned architecture
 
@@ -39,7 +39,7 @@ npm run dev --workspace web
 npm run dev --workspace @worksphere/api
 ```
 
-The web preview is at `http://localhost:3001`; API liveness is at `http://localhost:4000/api/v1/health/live`. The API exposes login/refresh/logout/me, organization memberships, and tenant-scoped project list/create routes. See [`services/api/README.md`](services/api/README.md) for auth configuration and route details.
+The web preview is at `http://localhost:3001`; API liveness is at `http://localhost:4000/api/v1/health/live`. Background workers can be started with `npm run worker:notifications`, `npm run worker:workflows`, `npm run worker:webhooks`, and `npm run worker:exports` (all `--workspace @worksphere/api`). See [`services/api/README.md`](services/api/README.md) for routes and configuration.
 
 Install and run the Python service:
 
@@ -73,7 +73,25 @@ npm run db:validate --workspace @worksphere/api
 npm run db:deploy --workspace @worksphere/api
 ```
 
-The schema/migrations are in place, API readiness checks PostgreSQL, and authentication/project routes use Prisma. Task and milestone routes are still to come.
+The schema/migrations are in place and API readiness checks PostgreSQL.
+
+## Full Docker stack
+
+Docker Desktop must be running. From the repository root:
+
+```bash
+docker compose up --build
+```
+
+This starts PostgreSQL, Redis, Mailpit (SMTP sandbox), FastAPI analytics, the Express API, notification/workflow/webhook/export workers, and the web app. Attachments and exports use a shared local storage volume by default; add `--profile s3` (and `ATTACHMENT_STORAGE_DRIVER=s3`) to also run MinIO as the S3 sandbox. The API container applies Prisma migrations on startup.
+
+- Web: `http://localhost:3001`
+- API: `http://localhost:4000/api/v1/health/live`
+- Analytics: `http://localhost:8000/health/live`
+- MinIO console (with `--profile s3`): `http://localhost:9001`
+- Mailpit UI: `http://localhost:8025`
+
+Set strong values for `AUTH_ACCESS_TOKEN_SECRET`, `ANALYTICS_SERVICE_SECRET`, `WEBHOOK_SIGNING_SECRET`, and MinIO credentials in your shell or a local `.env` before non-local use; Compose defaults are for local development only.
 
 The Compose init script creates a separate `worksphere_test` database on a fresh volume. Apply the same committed migration to it by temporarily setting `DATABASE_URL` to the `TEST_DATABASE_URL` value from `services/api/.env`, then run the integration tests (their setup also points the API readiness probe at the test database):
 

@@ -1,0 +1,2852 @@
+openapi: "3.1.0"
+info:
+  title: "WorkSphere Business API"
+  version: "0.1.0"
+  description: "Versioned Express business API. Authorization and tenant scope are enforced server-side. Regenerate with: node scripts/generate-openapi.mjs"
+servers:
+  - url: "http://localhost:4000/api/v1"
+
+security:
+  - bearerAuth: {}
+
+paths:
+  /health/live:
+    get:
+      operationId: "gethealthLive"
+      summary: "API liveness"
+      tags:
+        - "Health"
+      parameters: {}
+      responses:
+        200:
+          description: "API liveness"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /health/ready:
+    get:
+      operationId: "gethealthReady"
+      summary: "API readiness"
+      tags:
+        - "Health"
+      parameters: {}
+      responses:
+        200:
+          description: "API readiness"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/login:
+    post:
+      operationId: "postauthLogin"
+      summary: "Sign in"
+      tags:
+        - "Auth"
+      parameters: {}
+      responses:
+        201:
+          description: "Sign in"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/refresh:
+    post:
+      operationId: "postauthRefresh"
+      summary: "Rotate refresh token"
+      tags:
+        - "Auth"
+      parameters: {}
+      responses:
+        201:
+          description: "Rotate refresh token"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/logout:
+    post:
+      operationId: "postauthLogout"
+      summary: "Revoke session"
+      tags:
+        - "Auth"
+      parameters: {}
+      responses:
+        201:
+          description: "Revoke session"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/me:
+    get:
+      operationId: "getauthMe"
+      summary: "Current user"
+      tags:
+        - "Auth"
+      parameters: {}
+      responses:
+        200:
+          description: "Current user"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/organizations:
+    get:
+      operationId: "getauthOrganizations"
+      summary: "List current user organizations"
+      tags:
+        - "Auth"
+      parameters: {}
+      responses:
+        200:
+          description: "List current user organizations"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/invitations/validate:
+    get:
+      operationId: "getauthInvitationsValidate"
+      summary: "Validate invitation token"
+      tags:
+        - "Invitations"
+      parameters: {}
+      responses:
+        200:
+          description: "Validate invitation token"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/invitations/accept-authenticated:
+    post:
+      operationId: "postauthInvitationsAcceptAuthenticated"
+      summary: "Accept invitation as signed-in user"
+      tags:
+        - "Invitations"
+      parameters: {}
+      responses:
+        201:
+          description: "Accept invitation as signed-in user"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /auth/invitations/accept:
+    post:
+      operationId: "postauthInvitationsAccept"
+      summary: "Accept invitation and create account"
+      tags:
+        - "Invitations"
+      parameters: {}
+      responses:
+        201:
+          description: "Accept invitation and create account"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/dashboard:
+    get:
+      operationId: "getorganizationsOrganizationidDashboard"
+      summary: "Organization dashboard"
+      tags:
+        - "Dashboard"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Organization dashboard"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/analytics:
+    get:
+      operationId: "getorganizationsOrganizationidAnalytics"
+      summary: "Organization analytics via FastAPI"
+      tags:
+        - "Analytics"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Organization analytics via FastAPI"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects:
+    get:
+      operationId: "getorganizationsOrganizationidProjects"
+      summary: "List projects"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List projects"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidProjects"
+      summary: "Create project"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectid"
+      summary: "Update project"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update project"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/memberships:
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidMemberships"
+      summary: "List project memberships"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List project memberships"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/members:
+    post:
+      operationId: "postorganizationsOrganizationidProjectsProjectidMembers"
+      summary: "Add project member"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Add project member"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidMembers"
+      summary: "List assignable project members"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List assignable project members"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/members/{userId}:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidMembersUserid"
+      summary: "Change project member role"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "userId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Change project member role"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidProjectsProjectidMembersUserid"
+      summary: "Remove project member"
+      tags:
+        - "Projects"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "userId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Remove project member"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/milestones:
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidMilestones"
+      summary: "List milestones"
+      tags:
+        - "Milestones"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List milestones"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidProjectsProjectidMilestones"
+      summary: "Create milestone"
+      tags:
+        - "Milestones"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create milestone"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/milestones/{milestoneId}:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidMilestonesMilestoneid"
+      summary: "Update milestone"
+      tags:
+        - "Milestones"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "milestoneId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update milestone"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidProjectsProjectidMilestonesMilestoneid"
+      summary: "Delete milestone"
+      tags:
+        - "Milestones"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "milestoneId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Delete milestone"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/tasks:
+    get:
+      operationId: "getorganizationsOrganizationidTasks"
+      summary: "List my assigned tasks"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List my assigned tasks"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks:
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidTasks"
+      summary: "List project tasks"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List project tasks"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidProjectsProjectidTasks"
+      summary: "Create task"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create task"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}:
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidTasksTaskid"
+      summary: "Task details"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Task details"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidTasksTaskid"
+      summary: "Edit task"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Edit task"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/status:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidTasksTaskidStatus"
+      summary: "Update task status"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update task status"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/due-date:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidTasksTaskidDueDate"
+      summary: "Update task due date"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update task due date"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/bulk-status:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidTasksBulkStatus"
+      summary: "Bulk update task status"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Bulk update task status"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/subtasks:
+    post:
+      operationId: "postorganizationsOrganizationidProjectsProjectidTasksTaskidSubtasks"
+      summary: "Create subtask"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create subtask"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/subtasks/{subtaskId}/status:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidTasksTaskidSubtasksSubtaskidStatus"
+      summary: "Update subtask completion"
+      tags:
+        - "Tasks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "subtaskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update subtask completion"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/comments:
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidTasksTaskidComments"
+      summary: "List task comments"
+      tags:
+        - "Comments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List task comments"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidProjectsProjectidTasksTaskidComments"
+      summary: "Create task comment"
+      tags:
+        - "Comments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create task comment"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/comments/{commentId}:
+    patch:
+      operationId: "patchorganizationsOrganizationidProjectsProjectidTasksTaskidCommentsCommentid"
+      summary: "Edit task comment"
+      tags:
+        - "Comments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "commentId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Edit task comment"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidProjectsProjectidTasksTaskidCommentsCommentid"
+      summary: "Delete task comment"
+      tags:
+        - "Comments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "commentId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Delete task comment"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/comments/{commentId}/reactions:
+    put:
+      operationId: "putorganizationsOrganizationidProjectsProjectidTasksTaskidCommentsCommentidReactions"
+      summary: "Add comment reaction"
+      tags:
+        - "Comments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "commentId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Add comment reaction"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidProjectsProjectidTasksTaskidCommentsCommentidReactions"
+      summary: "Remove comment reaction"
+      tags:
+        - "Comments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "commentId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Remove comment reaction"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/attachments:
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidTasksTaskidAttachments"
+      summary: "List task attachments"
+      tags:
+        - "Attachments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List task attachments"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidProjectsProjectidTasksTaskidAttachments"
+      summary: "Upload task attachment"
+      tags:
+        - "Attachments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Upload task attachment"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/attachments/{attachmentId}/download:
+    get:
+      operationId: "getorganizationsOrganizationidProjectsProjectidTasksTaskidAttachmentsAttachmentidDownload"
+      summary: "Download task attachment"
+      tags:
+        - "Attachments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "attachmentId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Download task attachment"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/projects/{projectId}/tasks/{taskId}/attachments/{attachmentId}:
+    delete:
+      operationId: "deleteorganizationsOrganizationidProjectsProjectidTasksTaskidAttachmentsAttachmentid"
+      summary: "Delete task attachment"
+      tags:
+        - "Attachments"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "projectId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "taskId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "attachmentId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Delete task attachment"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/members:
+    get:
+      operationId: "getorganizationsOrganizationidMembers"
+      summary: "List organization members"
+      tags:
+        - "Members"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List organization members"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/members/{userId}:
+    patch:
+      operationId: "patchorganizationsOrganizationidMembersUserid"
+      summary: "Update organization member"
+      tags:
+        - "Members"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "userId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update organization member"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/invitations:
+    get:
+      operationId: "getorganizationsOrganizationidInvitations"
+      summary: "List invitations"
+      tags:
+        - "Invitations"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List invitations"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidInvitations"
+      summary: "Create invitation"
+      tags:
+        - "Invitations"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create invitation"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/invitations/{invitationId}/resend:
+    post:
+      operationId: "postorganizationsOrganizationidInvitationsInvitationidResend"
+      summary: "Resend invitation"
+      tags:
+        - "Invitations"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "invitationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Resend invitation"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/invitations/{invitationId}:
+    delete:
+      operationId: "deleteorganizationsOrganizationidInvitationsInvitationid"
+      summary: "Revoke invitation"
+      tags:
+        - "Invitations"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "invitationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Revoke invitation"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/teams:
+    get:
+      operationId: "getorganizationsOrganizationidTeams"
+      summary: "List teams"
+      tags:
+        - "Teams"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List teams"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidTeams"
+      summary: "Create team"
+      tags:
+        - "Teams"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create team"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/teams/{teamId}:
+    get:
+      operationId: "getorganizationsOrganizationidTeamsTeamid"
+      summary: "Team details"
+      tags:
+        - "Teams"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "teamId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Team details"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    patch:
+      operationId: "patchorganizationsOrganizationidTeamsTeamid"
+      summary: "Update team"
+      tags:
+        - "Teams"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "teamId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update team"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidTeamsTeamid"
+      summary: "Delete team"
+      tags:
+        - "Teams"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "teamId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Delete team"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/teams/{teamId}/members:
+    post:
+      operationId: "postorganizationsOrganizationidTeamsTeamidMembers"
+      summary: "Add team member"
+      tags:
+        - "Teams"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "teamId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Add team member"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/teams/{teamId}/members/{userId}:
+    delete:
+      operationId: "deleteorganizationsOrganizationidTeamsTeamidMembersUserid"
+      summary: "Remove team member"
+      tags:
+        - "Teams"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "teamId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "userId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Remove team member"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/notifications:
+    get:
+      operationId: "getorganizationsOrganizationidNotifications"
+      summary: "List notifications"
+      tags:
+        - "Notifications"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List notifications"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/notifications/unread-count:
+    get:
+      operationId: "getorganizationsOrganizationidNotificationsUnreadCount"
+      summary: "Unread notification count"
+      tags:
+        - "Notifications"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Unread notification count"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/notifications/read-all:
+    post:
+      operationId: "postorganizationsOrganizationidNotificationsReadAll"
+      summary: "Mark all notifications read"
+      tags:
+        - "Notifications"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Mark all notifications read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/notifications/{notificationId}/read:
+    patch:
+      operationId: "patchorganizationsOrganizationidNotificationsNotificationidRead"
+      summary: "Mark notification read"
+      tags:
+        - "Notifications"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "notificationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Mark notification read"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/workflows:
+    get:
+      operationId: "getorganizationsOrganizationidWorkflows"
+      summary: "List workflow rules"
+      tags:
+        - "Workflows"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List workflow rules"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidWorkflows"
+      summary: "Create workflow rule"
+      tags:
+        - "Workflows"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create workflow rule"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/workflows/{workflowId}:
+    patch:
+      operationId: "patchorganizationsOrganizationidWorkflowsWorkflowid"
+      summary: "Update workflow rule"
+      tags:
+        - "Workflows"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "workflowId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update workflow rule"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidWorkflowsWorkflowid"
+      summary: "Delete workflow rule"
+      tags:
+        - "Workflows"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "workflowId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Delete workflow rule"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/workflow-executions:
+    get:
+      operationId: "getorganizationsOrganizationidWorkflowExecutions"
+      summary: "List workflow executions"
+      tags:
+        - "Workflows"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List workflow executions"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/workflow-executions/{executionId}:
+    get:
+      operationId: "getorganizationsOrganizationidWorkflowExecutionsExecutionid"
+      summary: "Workflow execution details"
+      tags:
+        - "Workflows"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "executionId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Workflow execution details"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/workflow-executions/{executionId}/retry:
+    post:
+      operationId: "postorganizationsOrganizationidWorkflowExecutionsExecutionidRetry"
+      summary: "Retry workflow execution"
+      tags:
+        - "Workflows"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "executionId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Retry workflow execution"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/realtime-tickets:
+    post:
+      operationId: "postorganizationsOrganizationidRealtimeTickets"
+      summary: "Mint realtime ticket"
+      tags:
+        - "Realtime"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Mint realtime ticket"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/events:
+    get:
+      operationId: "getorganizationsOrganizationidEvents"
+      summary: "Realtime SSE stream"
+      tags:
+        - "Realtime"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Realtime SSE stream"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/webhooks:
+    get:
+      operationId: "getorganizationsOrganizationidWebhooks"
+      summary: "List webhooks"
+      tags:
+        - "Webhooks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List webhooks"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    post:
+      operationId: "postorganizationsOrganizationidWebhooks"
+      summary: "Create webhook"
+      tags:
+        - "Webhooks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create webhook"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/webhooks/{webhookId}:
+    patch:
+      operationId: "patchorganizationsOrganizationidWebhooksWebhookid"
+      summary: "Update webhook"
+      tags:
+        - "Webhooks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "webhookId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update webhook"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidWebhooksWebhookid"
+      summary: "Delete webhook"
+      tags:
+        - "Webhooks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "webhookId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Delete webhook"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/webhooks/{webhookId}/test:
+    post:
+      operationId: "postorganizationsOrganizationidWebhooksWebhookidTest"
+      summary: "Send test webhook"
+      tags:
+        - "Webhooks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "webhookId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Send test webhook"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/webhook-deliveries:
+    get:
+      operationId: "getorganizationsOrganizationidWebhookDeliveries"
+      summary: "List webhook deliveries"
+      tags:
+        - "Webhooks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List webhook deliveries"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/webhook-deliveries/{deliveryId}/retry:
+    post:
+      operationId: "postorganizationsOrganizationidWebhookDeliveriesDeliveryidRetry"
+      summary: "Retry webhook delivery"
+      tags:
+        - "Webhooks"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "deliveryId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Retry webhook delivery"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/exports:
+    post:
+      operationId: "postorganizationsOrganizationidExports"
+      summary: "Create export job"
+      tags:
+        - "Exports"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        201:
+          description: "Create export job"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    get:
+      operationId: "getorganizationsOrganizationidExports"
+      summary: "List export jobs"
+      tags:
+        - "Exports"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List export jobs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/exports/{exportId}:
+    get:
+      operationId: "getorganizationsOrganizationidExportsExportid"
+      summary: "Export job details"
+      tags:
+        - "Exports"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "exportId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Export job details"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    delete:
+      operationId: "deleteorganizationsOrganizationidExportsExportid"
+      summary: "Delete export job"
+      tags:
+        - "Exports"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "exportId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Delete export job"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/exports/{exportId}/download:
+    get:
+      operationId: "getorganizationsOrganizationidExportsExportidDownload"
+      summary: "Download export"
+      tags:
+        - "Exports"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+        - name: "exportId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Download export"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/settings:
+    get:
+      operationId: "getorganizationsOrganizationidSettings"
+      summary: "Organization settings"
+      tags:
+        - "Settings"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Organization settings"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+    patch:
+      operationId: "patchorganizationsOrganizationidSettings"
+      summary: "Update organization settings"
+      tags:
+        - "Settings"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "Update organization settings"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+  /organizations/{organizationId}/audit-logs:
+    get:
+      operationId: "getorganizationsOrganizationidAuditLogs"
+      summary: "List organization audit logs"
+      tags:
+        - "Audit"
+      parameters:
+        - name: "organizationId"
+          in: "path"
+          required: true
+          schema:
+            type: "string"
+      responses:
+        200:
+          description: "List organization audit logs"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiEnvelope"
+        400:
+          $ref: "#/components/responses/BadRequest"
+        401:
+          $ref: "#/components/responses/Unauthorized"
+        403:
+          $ref: "#/components/responses/Forbidden"
+        404:
+          $ref: "#/components/responses/NotFound"
+        409:
+          $ref: "#/components/responses/Conflict"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: "http"
+      scheme: "bearer"
+      bearerFormat: "JWT-like opaque access token"
+  schemas:
+    ApiEnvelope:
+      type: "object"
+      properties:
+        data:
+          type:
+            - "object"
+            - "array"
+            - "string"
+            - "number"
+            - "boolean"
+            - "null"
+        error:
+          $ref: "#/components/schemas/ApiError"
+    ApiError:
+      type: "object"
+      properties:
+        code:
+          type: "string"
+        message:
+          type: "string"
+        requestId:
+          type: "string"
+        currentVersion:
+          type: "integer"
+  responses:
+    BadRequest:
+      description: "Invalid request"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiEnvelope"
+    Unauthorized:
+      description: "Authentication required or invalid"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiEnvelope"
+    Forbidden:
+      description: "Authenticated user cannot perform this action"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiEnvelope"
+    NotFound:
+      description: "Resource not found in scope"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiEnvelope"
+    Conflict:
+      description: "Version or state conflict"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiEnvelope"
