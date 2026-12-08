@@ -132,6 +132,44 @@ export interface NotificationRecord {
   } | null;
 }
 
+export type WorkflowActionInput =
+  | { type: "NOTIFY_USER"; userId: string; title?: string; body?: string }
+  | { type: "ASSIGN_TASK"; userId: string }
+  | { type: "SET_TASK_PRIORITY"; priority: string }
+  | { type: "SET_TASK_STATUS"; status: string };
+
+export interface WorkflowRuleRecord {
+  id: string;
+  name: string;
+  event: string;
+  conditions: Record<string, unknown>;
+  actions: WorkflowActionInput[];
+  enabled: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: { id: string; name: string; email: string };
+  counts: { executions: number };
+}
+
+export interface WorkflowExecutionRecord {
+  id: string;
+  event: string;
+  status: string;
+  attempts: number;
+  sourceType: string;
+  sourceId: string;
+  payload: unknown;
+  result: unknown;
+  lastError: string | null;
+  nextAttemptAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  rule: { id: string; name: string; event: string; enabled: boolean };
+}
+
 export interface DashboardData {
   organization: { id: string; name: string };
   summary: {
@@ -644,6 +682,68 @@ export const api = {
   markAllNotificationsRead(token: string, organizationId: string) {
     return request<{ updated: number }>(
       `/organizations/${organizationId}/notifications/read-all`,
+      { token, method: "POST" },
+    );
+  },
+  workflows(token: string, organizationId: string) {
+    return request<{ workflows: WorkflowRuleRecord[] }>(
+      `/organizations/${organizationId}/workflows`,
+      { token },
+    );
+  },
+  createWorkflow(
+    token: string,
+    organizationId: string,
+    data: {
+      name: string;
+      event: string;
+      enabled?: boolean;
+      conditions: Record<string, string>;
+      actions: WorkflowActionInput[];
+    },
+  ) {
+    return request<{ workflow: WorkflowRuleRecord }>(
+      `/organizations/${organizationId}/workflows`,
+      { token, method: "POST", body: data },
+    );
+  },
+  updateWorkflow(
+    token: string,
+    organizationId: string,
+    workflowId: string,
+    data: {
+      name: string;
+      event: string;
+      enabled?: boolean;
+      conditions: Record<string, string>;
+      actions: WorkflowActionInput[];
+    },
+    expectedVersion: number,
+  ) {
+    return request<{ workflow: WorkflowRuleRecord }>(
+      `/organizations/${organizationId}/workflows/${workflowId}`,
+      { token, method: "PATCH", body: { ...data, expectedVersion } },
+    );
+  },
+  deleteWorkflow(token: string, organizationId: string, workflowId: string) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/workflows/${workflowId}`,
+      { token, method: "DELETE" },
+    );
+  },
+  workflowExecutions(token: string, organizationId: string) {
+    return request<{ executions: WorkflowExecutionRecord[] }>(
+      `/organizations/${organizationId}/workflow-executions`,
+      { token },
+    );
+  },
+  retryWorkflowExecution(
+    token: string,
+    organizationId: string,
+    executionId: string,
+  ) {
+    return request<{ execution: WorkflowExecutionRecord }>(
+      `/organizations/${organizationId}/workflow-executions/${executionId}/retry`,
       { token, method: "POST" },
     );
   },

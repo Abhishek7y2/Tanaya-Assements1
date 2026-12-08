@@ -8,6 +8,7 @@ import {
   ProjectStatus,
   TaskPriority,
   TaskStatus,
+  WorkflowEvent,
 } from "@prisma/client";
 import { randomUUID } from "node:crypto";
 import {
@@ -21,6 +22,8 @@ import { prisma } from "../db/prisma.js";
 import { getAttachmentStorage } from "../storage/attachment-storage.js";
 import { createNotification } from "../notifications/notification-service.js";
 import { enqueueNotificationDelivery } from "../notifications/notification-queue.js";
+import { recordWorkflowExecutions } from "../workflows/workflow-service.js";
+import { enqueueWorkflowExecution } from "../workflows/workflow-queue.js";
 import {
   requireAuth,
   requireOrganization,
@@ -860,7 +863,14 @@ taskRouter.patch(
             projectId,
             id: { in: entries.map((entry) => entry.id) },
           },
-          select: { id: true, status: true, version: true },
+          select: {
+            id: true,
+            title: true,
+            assigneeId: true,
+            priority: true,
+            status: true,
+            version: true,
+          },
         });
         const currentById = new Map(
           currentTasks.map((task) => [task.id, task]),
@@ -875,6 +885,7 @@ taskRouter.patch(
         }
 
         let updatedCount = 0;
+        const workflowExecutionIds: string[] = [];
         for (const entry of entries) {
           const current = currentById.get(entry.id)!;
           if (current.status === status) continue;
@@ -915,11 +926,36 @@ taskRouter.patch(
               },
             },
           });
+          workflowExecutionIds.push(
+            ...(await recordWorkflowExecutions(
+              tx,
+              organizationId,
+              WorkflowEvent.TASK_STATUS_CHANGED,
+              "Task",
+              entry.id,
+              {
+                projectId,
+                taskId: entry.id,
+                taskTitle: current.title,
+                assigneeId: current.assigneeId,
+                priority: current.priority,
+                status,
+                fromStatus: current.status,
+                toStatus: status,
+                actorId: auth.userId,
+              },
+            )),
+          );
           updatedCount += 1;
         }
-        return { updatedCount };
+        return { updatedCount, workflowExecutionIds };
       });
-      res.status(200).json({ data: result });
+      await Promise.all(
+        result.workflowExecutionIds.map((executionId) =>
+          enqueueWorkflowExecution(executionId),
+        ),
+      );
+      res.status(200).json({ data: { updatedCount: result.updatedCount } });
     } catch (cause) {
       if (cause instanceof BulkTaskUpdateError) {
         if (cause.kind === "not-found") {
@@ -1440,7 +1476,24 @@ taskRouter.patch(
           details: { changes, version: project.version },
         },
       });
-      return { kind: "updated" as const, project };
+      const workflowExecutionIds =
+        "status" in changes
+          ? await recordWorkflowExecutions(
+              tx,
+              organizationId,
+              WorkflowEvent.PROJECT_STATUS_CHANGED,
+              "Project",
+              projectId,
+              {
+                projectId,
+                status: project.status,
+                fromStatus: current.status,
+                toStatus: project.status,
+                actorId: auth.userId,
+              },
+            )
+          : [];
+      return { kind: "updated" as const, project, workflowExecutionIds };
     });
 
     if (result.kind === "not-found") {
@@ -1481,6 +1534,11 @@ taskRouter.patch(
       });
       return;
     }
+    await Promise.all(
+      result.workflowExecutionIds.map((executionId) =>
+        enqueueWorkflowExecution(executionId),
+      ),
+    );
     const completedTasks = result.project.tasks.filter(
       (task) => task.status === TaskStatus.DONE,
     ).length;
@@ -1827,7 +1885,25 @@ taskRouter.patch(
           },
         },
       });
-      return { kind: "updated" as const, milestone };
+      const workflowExecutionIds =
+        changes.status?.to === MilestoneStatus.COMPLETED
+          ? await recordWorkflowExecutions(
+              tx,
+              organizationId,
+              WorkflowEvent.MILESTONE_COMPLETED,
+              "Milestone",
+              milestoneId,
+              {
+                projectId,
+                milestoneId,
+                status: MilestoneStatus.COMPLETED,
+                fromStatus: current.status,
+                toStatus: MilestoneStatus.COMPLETED,
+                actorId: auth.userId,
+              },
+            )
+          : [];
+      return { kind: "updated" as const, milestone, workflowExecutionIds };
     });
 
     if (result.kind === "not-found") return sendMilestoneNotFound(res);
@@ -1870,6 +1946,13 @@ taskRouter.patch(
         },
       });
       return;
+    }
+    if (result.kind === "updated") {
+      await Promise.all(
+        result.workflowExecutionIds.map((executionId) =>
+          enqueueWorkflowExecution(executionId),
+        ),
+      );
     }
     res.status(200).json({
       data: { milestone: shapeMilestone(result.milestone, true) },
@@ -2361,6 +2444,7 @@ taskRouter.patch(
         },
       });
       let notificationDeliveryId: string | undefined;
+      let workflowExecutionIds: string[] = [];
       if ("assigneeId" in changes) {
         await tx.activityEvent.create({
           data: {
@@ -2403,7 +2487,32 @@ taskRouter.patch(
           },
         });
       }
-      return { kind: "updated" as const, task, notificationDeliveryId };
+      if ("status" in changes) {
+        workflowExecutionIds = await recordWorkflowExecutions(
+          tx,
+          organizationId,
+          WorkflowEvent.TASK_STATUS_CHANGED,
+          "Task",
+          taskId,
+          {
+            projectId,
+            taskId,
+            taskTitle: current.title,
+            assigneeId: hasAssignee ? (assigneeId ?? null) : current.assigneeId,
+            priority: priority ?? current.priority,
+            status: status ?? current.status,
+            fromStatus: current.status,
+            toStatus: status ?? current.status,
+            actorId: auth.userId,
+          },
+        );
+      }
+      return {
+        kind: "updated" as const,
+        task,
+        notificationDeliveryId,
+        workflowExecutionIds,
+      };
     });
 
     if (result.kind === "not-found") {
@@ -2450,6 +2559,13 @@ taskRouter.patch(
     }
     if (result.kind === "updated" && result.notificationDeliveryId) {
       await enqueueNotificationDelivery(result.notificationDeliveryId);
+    }
+    if (result.kind === "updated") {
+      await Promise.all(
+        result.workflowExecutionIds.map((executionId) =>
+          enqueueWorkflowExecution(executionId),
+        ),
+      );
     }
     res.status(200).json({
       data: {
@@ -4087,14 +4203,37 @@ taskRouter.post(
             idempotencyKey: `task-assigned:${created.id}:${assigneeId}:v1`,
           })
         : null;
+      const workflowExecutionIds = await recordWorkflowExecutions(
+        tx,
+        organizationId,
+        WorkflowEvent.TASK_CREATED,
+        "Task",
+        created.id,
+        {
+          projectId,
+          taskId: created.id,
+          taskTitle: created.title,
+          assigneeId: assigneeId ?? null,
+          priority: created.priority,
+          status: created.status,
+          toStatus: created.status,
+          actorId: auth.userId,
+        },
+      );
       return {
         task: created,
         notificationDeliveryId: createdNotification?.deliveryId,
+        workflowExecutionIds,
       };
     });
     if (task.notificationDeliveryId) {
       await enqueueNotificationDelivery(task.notificationDeliveryId);
     }
+    await Promise.all(
+      task.workflowExecutionIds.map((executionId) =>
+        enqueueWorkflowExecution(executionId),
+      ),
+    );
     res.status(201).json({
       data: {
         task: { ...task.task, assignee: task.task.assignee?.user ?? null },
@@ -4145,7 +4284,14 @@ taskRouter.patch(
     const result = await prisma.$transaction(async (tx) => {
       const current = await tx.task.findFirst({
         where: { id: taskId, organizationId, projectId },
-        select: { id: true, status: true, version: true },
+        select: {
+          id: true,
+          title: true,
+          assigneeId: true,
+          priority: true,
+          status: true,
+          version: true,
+        },
       });
       if (!current) return { kind: "not-found" as const };
       if (current.version !== expectedVersion) {
@@ -4196,8 +4342,37 @@ taskRouter.patch(
           },
         },
       });
-      return { kind: "updated" as const, task };
+      const workflowExecutionIds =
+        current.status !== status
+          ? await recordWorkflowExecutions(
+              tx,
+              organizationId,
+              WorkflowEvent.TASK_STATUS_CHANGED,
+              "Task",
+              taskId,
+              {
+                projectId,
+                taskId,
+                taskTitle: current.title,
+                assigneeId: current.assigneeId,
+                priority: current.priority,
+                status,
+                fromStatus: current.status,
+                toStatus: status,
+                actorId: auth.userId,
+              },
+            )
+          : [];
+      return { kind: "updated" as const, task, workflowExecutionIds };
     });
+
+    if (result.kind === "updated") {
+      await Promise.all(
+        result.workflowExecutionIds.map((executionId) =>
+          enqueueWorkflowExecution(executionId),
+        ),
+      );
+    }
 
     if (result.kind === "not-found") {
       res.status(404).json({

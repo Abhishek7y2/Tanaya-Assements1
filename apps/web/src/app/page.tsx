@@ -40,6 +40,9 @@ import {
   type TaskSubtask,
   type TeamInput,
   type TeamRecord,
+  type WorkflowActionInput,
+  type WorkflowExecutionRecord,
+  type WorkflowRuleRecord,
 } from "../lib/api";
 
 type Screen = "checking" | "login" | "dashboard" | "invite";
@@ -54,7 +57,8 @@ type WorkspaceView =
   | "members"
   | "teams"
   | "analytics"
-  | "notifications";
+  | "notifications"
+  | "automations";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -620,6 +624,7 @@ function Dashboard({
   onOpenTeams,
   onOpenAnalytics,
   onOpenNotifications,
+  onOpenAutomations,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -667,6 +672,11 @@ function Dashboard({
   onLoadUnreadNotificationCount,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
+  onLoadWorkflows,
+  onCreateWorkflow,
+  onUpdateWorkflow,
+  onDeleteWorkflow,
+  onRetryWorkflowExecution,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -697,6 +707,7 @@ function Dashboard({
   onOpenTeams: () => Promise<void>;
   onOpenAnalytics: () => Promise<void>;
   onOpenNotifications: () => Promise<void>;
+  onOpenAutomations: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -824,6 +835,29 @@ function Dashboard({
   onLoadUnreadNotificationCount: () => Promise<number>;
   onMarkNotificationRead: (notificationId: string) => Promise<void>;
   onMarkAllNotificationsRead: () => Promise<void>;
+  onLoadWorkflows: () => Promise<{
+    workflows: WorkflowRuleRecord[];
+    executions: WorkflowExecutionRecord[];
+  }>;
+  onCreateWorkflow: (data: {
+    name: string;
+    event: string;
+    enabled?: boolean;
+    conditions: Record<string, string>;
+    actions: WorkflowActionInput[];
+  }) => Promise<void>;
+  onUpdateWorkflow: (
+    workflow: WorkflowRuleRecord,
+    data: {
+      name: string;
+      event: string;
+      enabled?: boolean;
+      conditions: Record<string, string>;
+      actions: WorkflowActionInput[];
+    },
+  ) => Promise<void>;
+  onDeleteWorkflow: (workflow: WorkflowRuleRecord) => Promise<void>;
+  onRetryWorkflowExecution: (executionId: string) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -999,6 +1033,41 @@ function Dashboard({
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState("");
   const [analyticsRetry, setAnalyticsRetry] = useState(0);
+  const [workflows, setWorkflows] = useState<WorkflowRuleRecord[]>([]);
+  const [workflowExecutions, setWorkflowExecutions] = useState<
+    WorkflowExecutionRecord[]
+  >([]);
+  const [workflowsLoading, setWorkflowsLoading] = useState(false);
+  const [workflowsError, setWorkflowsError] = useState("");
+  const [workflowsRetry, setWorkflowsRetry] = useState(0);
+  const [workflowNotice, setWorkflowNotice] = useState("");
+  const [workflowError, setWorkflowError] = useState("");
+  const [selectedExecutionId, setSelectedExecutionId] = useState("");
+  const [showWorkflowForm, setShowWorkflowForm] = useState(false);
+  const [editingWorkflow, setEditingWorkflow] =
+    useState<WorkflowRuleRecord | null>(null);
+  const [workflowName, setWorkflowName] = useState("");
+  const [workflowEvent, setWorkflowEvent] = useState("TASK_CREATED");
+  const [workflowEnabled, setWorkflowEnabled] = useState(true);
+  const [workflowConditionProjectId, setWorkflowConditionProjectId] =
+    useState("");
+  const [workflowConditionPriority, setWorkflowConditionPriority] =
+    useState("");
+  const [workflowConditionAssigneeId, setWorkflowConditionAssigneeId] =
+    useState("");
+  const [workflowConditionFromStatus, setWorkflowConditionFromStatus] =
+    useState("");
+  const [workflowConditionToStatus, setWorkflowConditionToStatus] =
+    useState("");
+  const [workflowActions, setWorkflowActions] = useState<WorkflowActionInput[]>(
+    [{ type: "NOTIFY_USER", userId: "" }],
+  );
+  const [workflowMembers, setWorkflowMembers] = useState<OrganizationMember[]>(
+    [],
+  );
+  const [workflowMembersLoading, setWorkflowMembersLoading] = useState(false);
+  const [workflowSubmitting, setWorkflowSubmitting] = useState(false);
+  const [workflowActionId, setWorkflowActionId] = useState("");
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState("");
@@ -1549,6 +1618,65 @@ function Dashboard({
   }, [notificationsRetry, notificationsUnreadOnly, onLoadNotifications, view]);
 
   useEffect(() => {
+    if (view !== "automations") {
+      setWorkflows([]);
+      setWorkflowExecutions([]);
+      setWorkflowsError("");
+      return;
+    }
+    let current = true;
+    setWorkflows([]);
+    setWorkflowExecutions([]);
+    setWorkflowsError("");
+    setWorkflowNotice("");
+    setWorkflowsLoading(true);
+    onLoadWorkflows()
+      .then((response) => {
+        if (current) {
+          setWorkflows(response.workflows);
+          setWorkflowExecutions(response.executions);
+          setSelectedExecutionId(response.executions[0]?.id ?? "");
+        }
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setWorkflows([]);
+          setWorkflowExecutions([]);
+          setWorkflowsError(
+            cause instanceof Error
+              ? cause.message
+              : "Automations could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setWorkflowsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadWorkflows, view, workflowsRetry]);
+
+  useEffect(() => {
+    if (!showWorkflowForm) return;
+    let current = true;
+    setWorkflowMembersLoading(true);
+    onLoadOrganizationDirectory()
+      .then((response) => {
+        if (current) setWorkflowMembers(response.members);
+      })
+      .catch(() => {
+        if (current) setWorkflowMembers([]);
+      })
+      .finally(() => {
+        if (current) setWorkflowMembersLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [onLoadOrganizationDirectory, showWorkflowForm]);
+
+  useEffect(() => {
     setTaskDetailNotice("");
   }, [taskDetailTarget?.id]);
   const role =
@@ -1556,6 +1684,13 @@ function Dashboard({
       ?.role ?? "TEAM_MEMBER";
   const selectedTeam =
     teams.find((team) => team.id === selectedTeamId) ?? teams[0] ?? null;
+  const selectedWorkflowExecution =
+    workflowExecutions.find(
+      (execution) => execution.id === selectedExecutionId,
+    ) ??
+    workflowExecutions[0] ??
+    null;
+  const workflowsCanManage = role === "OWNER" || role === "PROJECT_MANAGER";
   const teamLeadOptions = (() => {
     const byId = new Map<string, { id: string; name: string; email: string }>();
     for (const member of eligibleTeamMembers) byId.set(member.id, member);
@@ -2306,6 +2441,176 @@ function Dashboard({
       );
     } finally {
       setNotificationActionId("");
+    }
+  }
+
+  async function reloadWorkflows() {
+    const response = await onLoadWorkflows();
+    setWorkflows(response.workflows);
+    setWorkflowExecutions(response.executions);
+    setSelectedExecutionId((selected) =>
+      response.executions.some((execution) => execution.id === selected)
+        ? selected
+        : (response.executions[0]?.id ?? ""),
+    );
+    return response;
+  }
+
+  function resetWorkflowForm() {
+    setEditingWorkflow(null);
+    setWorkflowName("");
+    setWorkflowEvent("TASK_CREATED");
+    setWorkflowEnabled(true);
+    setWorkflowConditionProjectId("");
+    setWorkflowConditionPriority("");
+    setWorkflowConditionAssigneeId("");
+    setWorkflowConditionFromStatus("");
+    setWorkflowConditionToStatus("");
+    setWorkflowActions([{ type: "NOTIFY_USER", userId: "" }]);
+    setWorkflowError("");
+  }
+
+  function openNewWorkflow() {
+    resetWorkflowForm();
+    setWorkflowNotice("");
+    setShowWorkflowForm(true);
+  }
+
+  function openEditWorkflow(workflow: WorkflowRuleRecord) {
+    setEditingWorkflow(workflow);
+    setWorkflowName(workflow.name);
+    setWorkflowEvent(workflow.event);
+    setWorkflowEnabled(workflow.enabled);
+    const conditions = workflow.conditions as Record<string, unknown>;
+    setWorkflowConditionProjectId(
+      typeof conditions.projectId === "string" ? conditions.projectId : "",
+    );
+    setWorkflowConditionPriority(
+      typeof conditions.priority === "string" ? conditions.priority : "",
+    );
+    setWorkflowConditionAssigneeId(
+      typeof conditions.assigneeId === "string" ? conditions.assigneeId : "",
+    );
+    setWorkflowConditionFromStatus(
+      typeof conditions.fromStatus === "string" ? conditions.fromStatus : "",
+    );
+    setWorkflowConditionToStatus(
+      typeof conditions.toStatus === "string" ? conditions.toStatus : "",
+    );
+    setWorkflowActions(
+      workflow.actions.length
+        ? workflow.actions
+        : [{ type: "NOTIFY_USER", userId: "" }],
+    );
+    setWorkflowError("");
+    setWorkflowNotice("");
+    setShowWorkflowForm(true);
+  }
+
+  function updateWorkflowAction(
+    index: number,
+    patch: Partial<WorkflowActionInput>,
+  ) {
+    setWorkflowActions((actions) =>
+      actions.map((action, actionIndex) => {
+        if (actionIndex !== index) return action;
+        if (patch.type && patch.type !== action.type) {
+          if (patch.type === "NOTIFY_USER")
+            return { type: "NOTIFY_USER", userId: "" };
+          if (patch.type === "ASSIGN_TASK")
+            return { type: "ASSIGN_TASK", userId: "" };
+          if (patch.type === "SET_TASK_PRIORITY")
+            return { type: "SET_TASK_PRIORITY", priority: "NORMAL" };
+          return { type: "SET_TASK_STATUS", status: "DONE" };
+        }
+        return { ...action, ...patch } as WorkflowActionInput;
+      }),
+    );
+  }
+
+  async function submitWorkflow(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setWorkflowSubmitting(true);
+    setWorkflowError("");
+    const conditions: Record<string, string> = {};
+    if (workflowConditionProjectId)
+      conditions.projectId = workflowConditionProjectId;
+    if (workflowConditionPriority)
+      conditions.priority = workflowConditionPriority;
+    if (workflowConditionAssigneeId)
+      conditions.assigneeId = workflowConditionAssigneeId;
+    if (workflowConditionFromStatus)
+      conditions.fromStatus = workflowConditionFromStatus;
+    if (workflowConditionToStatus)
+      conditions.toStatus = workflowConditionToStatus;
+    const data = {
+      name: workflowName.trim(),
+      event: workflowEvent,
+      enabled: workflowEnabled,
+      conditions,
+      actions: workflowActions,
+    };
+    try {
+      if (editingWorkflow) await onUpdateWorkflow(editingWorkflow, data);
+      else await onCreateWorkflow(data);
+      await reloadWorkflows();
+      resetWorkflowForm();
+      setShowWorkflowForm(false);
+    } catch (cause) {
+      if (cause instanceof ApiError && cause.status === 409) {
+        await reloadWorkflows().catch(() => undefined);
+        resetWorkflowForm();
+        setShowWorkflowForm(false);
+        setWorkflowNotice(
+          "This workflow changed elsewhere. The latest version has been loaded; your draft was not saved.",
+        );
+      } else {
+        setWorkflowError(
+          cause instanceof Error
+            ? cause.message
+            : "Workflow could not be saved.",
+        );
+      }
+    } finally {
+      setWorkflowSubmitting(false);
+    }
+  }
+
+  async function deleteSelectedWorkflow(workflow: WorkflowRuleRecord) {
+    if (!window.confirm(`Delete the ${workflow.name} workflow?`)) return;
+    setWorkflowActionId(workflow.id);
+    setWorkflowNotice("");
+    try {
+      await onDeleteWorkflow(workflow);
+      await reloadWorkflows();
+    } catch (cause) {
+      setWorkflowNotice(
+        cause instanceof Error
+          ? cause.message
+          : "Workflow could not be deleted.",
+      );
+    } finally {
+      setWorkflowActionId("");
+    }
+  }
+
+  async function retrySelectedWorkflowExecution(
+    execution: WorkflowExecutionRecord,
+  ) {
+    setWorkflowActionId(execution.id);
+    setWorkflowNotice("");
+    try {
+      await onRetryWorkflowExecution(execution.id);
+      await reloadWorkflows();
+      setWorkflowNotice("Workflow execution queued for retry.");
+    } catch (cause) {
+      setWorkflowNotice(
+        cause instanceof Error
+          ? cause.message
+          : "Workflow execution could not be retried.",
+      );
+    } finally {
+      setWorkflowActionId("");
     }
   }
 
@@ -3151,7 +3456,10 @@ function Dashboard({
             <NavButton disabled>
               <span className="nav-icon">◷</span>Activity
             </NavButton>
-            <NavButton disabled>
+            <NavButton
+              active={view === "automations"}
+              onClick={() => void onOpenAutomations()}
+            >
               <span className="nav-icon">ϟ</span>Automations
             </NavButton>
             <NavButton
@@ -3246,29 +3554,33 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "notifications"
-                    ? "INBOX"
-                    : view === "analytics"
-                      ? "INSIGHTS"
-                      : view === "teams"
-                        ? "TEAMS"
-                        : view === "members"
-                          ? "MEMBERSHIP"
-                          : view === "milestones"
-                            ? "MILESTONE TIMELINE"
-                            : view === "calendar"
-                              ? "TASK CALENDAR"
-                              : view === "board"
-                                ? "TASK BOARD"
-                                : view === "list"
-                                  ? "TASK LIST"
-                                  : view === "tasks"
-                                    ? "MY WORK"
-                                    : "OVERVIEW"}
+                  : view === "automations"
+                    ? "AUTOMATIONS"
+                    : view === "notifications"
+                      ? "INBOX"
+                      : view === "analytics"
+                        ? "INSIGHTS"
+                        : view === "teams"
+                          ? "TEAMS"
+                          : view === "members"
+                            ? "MEMBERSHIP"
+                            : view === "milestones"
+                              ? "MILESTONE TIMELINE"
+                              : view === "calendar"
+                                ? "TASK CALENDAR"
+                                : view === "board"
+                                  ? "TASK BOARD"
+                                  : view === "list"
+                                    ? "TASK LIST"
+                                    : view === "tasks"
+                                      ? "MY WORK"
+                                      : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "automations" ? (
+                  "Automations"
                 ) : view === "notifications" ? (
                   "Notifications"
                 ) : view === "analytics" ? (
@@ -3296,25 +3608,27 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "notifications"
-                    ? "Assignments, mentions, and task comments that need your attention."
-                    : view === "analytics"
-                      ? "Delivery health, workload, cycle time, and completed work trends."
-                      : view === "teams"
-                        ? "Group people into delivery teams with leads and membership."
-                        : view === "members"
-                          ? "Manage organization access, roles, member status, and invitations."
-                          : view === "milestones"
-                            ? "Track delivery milestones, owners, dates and linked task progress."
-                            : view === "calendar"
-                              ? "See upcoming work and reschedule tasks on the calendar."
-                              : view === "board"
-                                ? "Plan and move project work through each stage."
-                                : view === "list"
-                                  ? "Sort, filter, and update tasks across your project."
-                                  : view === "tasks"
-                                    ? "Your assigned work, due dates and current priorities."
-                                    : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "automations"
+                    ? "Rules that react to task, milestone, and project events."
+                    : view === "notifications"
+                      ? "Assignments, mentions, and task comments that need your attention."
+                      : view === "analytics"
+                        ? "Delivery health, workload, cycle time, and completed work trends."
+                        : view === "teams"
+                          ? "Group people into delivery teams with leads and membership."
+                          : view === "members"
+                            ? "Manage organization access, roles, member status, and invitations."
+                            : view === "milestones"
+                              ? "Track delivery milestones, owners, dates and linked task progress."
+                              : view === "calendar"
+                                ? "See upcoming work and reschedule tasks on the calendar."
+                                : view === "board"
+                                  ? "Plan and move project work through each stage."
+                                  : view === "list"
+                                    ? "Sort, filter, and update tasks across your project."
+                                    : view === "tasks"
+                                      ? "Your assigned work, due dates and current priorities."
+                                      : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -3326,6 +3640,22 @@ function Dashboard({
                     type="button"
                   >
                     <span aria-hidden="true">＋</span> New project
+                  </button>
+                )}
+              </div>
+            ) : view === "automations" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {workflows.filter((workflow) => workflow.enabled).length}{" "}
+                  enabled
+                </span>
+                {workflowsCanManage && (
+                  <button
+                    className="button button-primary"
+                    onClick={openNewWorkflow}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> New rule
                   </button>
                 )}
               </div>
@@ -3828,6 +4158,284 @@ function Dashboard({
                   />
                 )}
               </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "automations" ? (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="Automation summary"
+              >
+                <PortfolioStat
+                  label="Rules"
+                  count={workflows.length}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Enabled"
+                  count={
+                    workflows.filter((workflow) => workflow.enabled).length
+                  }
+                  tone="green"
+                />
+                <PortfolioStat
+                  label="Executions"
+                  count={workflowExecutions.length}
+                  tone="blue"
+                />
+                <PortfolioStat
+                  label="Failed / dead"
+                  count={
+                    workflowExecutions.filter(
+                      (execution) =>
+                        execution.status === "FAILED" ||
+                        execution.status === "DEAD",
+                    ).length
+                  }
+                  tone="amber"
+                />
+              </section>
+
+              {workflowNotice && (
+                <p className="task-detail-notice" role="status">
+                  {workflowNotice}
+                </p>
+              )}
+              {workflowError && (
+                <p className="form-error" role="alert">
+                  {workflowError}
+                </p>
+              )}
+
+              {workflowsLoading ? (
+                <section className="panel">
+                  <div className="task-detail-message" role="status">
+                    Loading automations…
+                  </div>
+                </section>
+              ) : workflowsError ? (
+                <section className="panel">
+                  <div className="task-detail-message" role="alert">
+                    <p>{workflowsError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setWorkflowsRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <>
+                  <section className="panel portfolio-panel">
+                    <div className="panel-heading portfolio-heading">
+                      <div>
+                        <h2>Workflow rules</h2>
+                        <p>
+                          Event triggers with conditions and actions for task,
+                          milestone, and project changes.
+                        </p>
+                      </div>
+                      <span className="panel-kicker">
+                        {workflows.length} rules
+                      </span>
+                    </div>
+                    {workflows.length ? (
+                      <ul className="project-members-list">
+                        {workflows.map((workflow) => (
+                          <li
+                            className="project-member-row workflow-row"
+                            key={workflow.id}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="task-comment-avatar"
+                            >
+                              ϟ
+                            </span>
+                            <div className="project-member-main">
+                              <strong>{workflow.name}</strong>
+                              <small>
+                                {displayRole(workflow.event)} ·{" "}
+                                {Object.keys(workflow.conditions).length}{" "}
+                                conditions ·{" "}
+                                {workflow.actions
+                                  .map((action) => displayRole(action.type))
+                                  .join(", ")}{" "}
+                                · {workflow.counts.executions} executions · by{" "}
+                                {workflow.createdBy.name}
+                              </small>
+                            </div>
+                            <span
+                              className={`status-badge ${workflow.enabled ? "green" : "slate"}`}
+                            >
+                              {workflow.enabled ? "Enabled" : "Disabled"}
+                            </span>
+                            {workflowsCanManage && (
+                              <div className="project-row-actions">
+                                <button
+                                  className="button button-secondary project-action-button"
+                                  onClick={() => openEditWorkflow(workflow)}
+                                  type="button"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  className="button button-secondary project-action-button is-danger"
+                                  disabled={workflowActionId === workflow.id}
+                                  onClick={() =>
+                                    void deleteSelectedWorkflow(workflow)
+                                  }
+                                  type="button"
+                                >
+                                  {workflowActionId === workflow.id
+                                    ? "Deleting…"
+                                    : "Delete"}
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <EmptyState
+                        title="No workflow rules yet"
+                        detail={
+                          workflowsCanManage
+                            ? "Create a rule to automate assignments, priorities, statuses, and notifications."
+                            : "Workflow rules will appear here."
+                        }
+                      />
+                    )}
+                  </section>
+
+                  <section className="panel portfolio-panel">
+                    <div className="panel-heading portfolio-heading">
+                      <div>
+                        <h2>Executions</h2>
+                        <p>
+                          Recent rule runs with attempts, errors, and results.
+                        </p>
+                      </div>
+                      <span className="panel-kicker">
+                        {workflowExecutions.length} executions
+                      </span>
+                    </div>
+                    {workflowExecutions.length ? (
+                      <>
+                        <ul className="project-members-list">
+                          {workflowExecutions.map((execution) => (
+                            <li
+                              className={`project-member-row workflow-row${selectedWorkflowExecution?.id === execution.id ? " is-selected-row" : ""}`}
+                              key={execution.id}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="task-comment-avatar"
+                              >
+                                ϟ
+                              </span>
+                              <button
+                                className="workflow-execution-main"
+                                onClick={() =>
+                                  setSelectedExecutionId(execution.id)
+                                }
+                                type="button"
+                              >
+                                <strong>{execution.rule.name}</strong>
+                                <small>
+                                  {displayRole(execution.event)} ·{" "}
+                                  {execution.attempts} attempts ·{" "}
+                                  {relativeTime(execution.createdAt)}
+                                  {execution.lastError
+                                    ? ` · ${execution.lastError}`
+                                    : ""}
+                                </small>
+                              </button>
+                              <span
+                                className={`status-badge ${statusTone(execution.status)}`}
+                              >
+                                {displayRole(execution.status)}
+                              </span>
+                              {workflowsCanManage &&
+                                (execution.status === "FAILED" ||
+                                  execution.status === "DEAD" ||
+                                  execution.status === "PENDING") && (
+                                  <button
+                                    className="button button-secondary project-action-button"
+                                    disabled={workflowActionId === execution.id}
+                                    onClick={() =>
+                                      void retrySelectedWorkflowExecution(
+                                        execution,
+                                      )
+                                    }
+                                    type="button"
+                                  >
+                                    {workflowActionId === execution.id
+                                      ? "Queuing…"
+                                      : "Retry"}
+                                  </button>
+                                )}
+                            </li>
+                          ))}
+                        </ul>
+                        {selectedWorkflowExecution && (
+                          <div className="workflow-execution-detail">
+                            <h3>
+                              {selectedWorkflowExecution.rule.name} —{" "}
+                              {displayRole(selectedWorkflowExecution.status)}
+                            </h3>
+                            <p>
+                              {displayRole(selectedWorkflowExecution.event)} ·{" "}
+                              {selectedWorkflowExecution.sourceType} #
+                              {selectedWorkflowExecution.sourceId} ·{" "}
+                              {selectedWorkflowExecution.attempts} attempts
+                            </p>
+                            <div className="workflow-json-grid">
+                              <div>
+                                <h4>Payload</h4>
+                                <pre>
+                                  {JSON.stringify(
+                                    selectedWorkflowExecution.payload,
+                                    null,
+                                    2,
+                                  )}
+                                </pre>
+                              </div>
+                              <div>
+                                <h4>Result</h4>
+                                <pre>
+                                  {selectedWorkflowExecution.result
+                                    ? JSON.stringify(
+                                        selectedWorkflowExecution.result,
+                                        null,
+                                        2,
+                                      )
+                                    : "No result recorded yet."}
+                                </pre>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <EmptyState
+                        title="No executions yet"
+                        detail="Matching events will create executions here."
+                      />
+                    )}
+                  </section>
+                </>
+              )}
 
               <footer className="page-footer">
                 <span>
@@ -6828,6 +7436,372 @@ function Dashboard({
         </div>
       )}
 
+      {showWorkflowForm && (
+        <div className="modal-backdrop">
+          <section
+            aria-labelledby="workflow-form-heading"
+            aria-modal="true"
+            className="task-modal create-task-modal"
+            role="dialog"
+          >
+            <div className="modal-heading">
+              <div>
+                <span className="login-eyebrow">AUTOMATIONS</span>
+                <h2 id="workflow-form-heading">
+                  {editingWorkflow
+                    ? "Edit workflow rule"
+                    : "Create workflow rule"}
+                </h2>
+                <p>
+                  When an event matches the conditions, run the actions once.
+                </p>
+              </div>
+              <button
+                aria-label="Close workflow form"
+                className="modal-close"
+                onClick={() => {
+                  setShowWorkflowForm(false);
+                  resetWorkflowForm();
+                }}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <form className="task-form" onSubmit={submitWorkflow}>
+              <label htmlFor="workflow-name">Rule name</label>
+              <input
+                id="workflow-name"
+                maxLength={160}
+                onChange={(event) => setWorkflowName(event.target.value)}
+                placeholder="e.g. Urgent tasks go to triage"
+                required
+                value={workflowName}
+              />
+
+              <div className="form-row">
+                <div>
+                  <label htmlFor="workflow-event">Event</label>
+                  <select
+                    id="workflow-event"
+                    onChange={(event) => setWorkflowEvent(event.target.value)}
+                    value={workflowEvent}
+                  >
+                    <option value="TASK_CREATED">Task created</option>
+                    <option value="TASK_STATUS_CHANGED">
+                      Task status changed
+                    </option>
+                    <option value="MILESTONE_COMPLETED">
+                      Milestone completed
+                    </option>
+                    <option value="PROJECT_STATUS_CHANGED">
+                      Project status changed
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="workflow-enabled">State</label>
+                  <select
+                    id="workflow-enabled"
+                    onChange={(event) =>
+                      setWorkflowEnabled(event.target.value === "enabled")
+                    }
+                    value={workflowEnabled ? "enabled" : "disabled"}
+                  >
+                    <option value="enabled">Enabled</option>
+                    <option value="disabled">Disabled</option>
+                  </select>
+                </div>
+              </div>
+
+              <span className="team-member-picker-label">
+                Conditions{" "}
+                <span className="optional-label">all must match</span>
+              </span>
+              <div className="form-row">
+                <div>
+                  <label htmlFor="workflow-condition-project">Project</label>
+                  <select
+                    id="workflow-condition-project"
+                    onChange={(event) =>
+                      setWorkflowConditionProjectId(event.target.value)
+                    }
+                    value={workflowConditionProjectId}
+                  >
+                    <option value="">Any project</option>
+                    {projects.map((project) => (
+                      <option key={project.id} value={project.id}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="workflow-condition-priority">Priority</label>
+                  <select
+                    id="workflow-condition-priority"
+                    onChange={(event) =>
+                      setWorkflowConditionPriority(event.target.value)
+                    }
+                    value={workflowConditionPriority}
+                  >
+                    <option value="">Any priority</option>
+                    <option value="LOW">Low</option>
+                    <option value="NORMAL">Normal</option>
+                    <option value="HIGH">High</option>
+                    <option value="URGENT">Urgent</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-row">
+                <div>
+                  <label htmlFor="workflow-condition-assignee">Assignee</label>
+                  <select
+                    id="workflow-condition-assignee"
+                    onChange={(event) =>
+                      setWorkflowConditionAssigneeId(event.target.value)
+                    }
+                    value={workflowConditionAssigneeId}
+                  >
+                    <option value="">Any assignee</option>
+                    {workflowMembers.map((member) => (
+                      <option key={member.userId} value={member.userId}>
+                        {member.user.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="workflow-condition-from">From status</label>
+                  <select
+                    id="workflow-condition-from"
+                    onChange={(event) =>
+                      setWorkflowConditionFromStatus(event.target.value)
+                    }
+                    value={workflowConditionFromStatus}
+                  >
+                    <option value="">Any status</option>
+                    {taskStatuses.map((status) => (
+                      <option key={status} value={status}>
+                        {statusLabel(status)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <label htmlFor="workflow-condition-to">To status</label>
+              <select
+                id="workflow-condition-to"
+                onChange={(event) =>
+                  setWorkflowConditionToStatus(event.target.value)
+                }
+                value={workflowConditionToStatus}
+              >
+                <option value="">Any status</option>
+                {taskStatuses.map((status) => (
+                  <option key={status} value={status}>
+                    {statusLabel(status)}
+                  </option>
+                ))}
+              </select>
+              {workflowMembersLoading && (
+                <p className="form-note">Loading organization members…</p>
+              )}
+
+              <span className="team-member-picker-label">Actions</span>
+              {workflowActions.map((action, index) => (
+                <div className="workflow-action-row" key={index}>
+                  <div>
+                    <label htmlFor={`workflow-action-type-${index}`}>
+                      Action {index + 1}
+                    </label>
+                    <select
+                      id={`workflow-action-type-${index}`}
+                      onChange={(event) =>
+                        updateWorkflowAction(index, {
+                          type: event.target
+                            .value as WorkflowActionInput["type"],
+                        })
+                      }
+                      value={action.type}
+                    >
+                      <option value="NOTIFY_USER">Notify user</option>
+                      <option value="ASSIGN_TASK">Assign task</option>
+                      <option value="SET_TASK_PRIORITY">Set priority</option>
+                      <option value="SET_TASK_STATUS">Set status</option>
+                    </select>
+                  </div>
+                  {(action.type === "NOTIFY_USER" ||
+                    action.type === "ASSIGN_TASK") && (
+                    <div>
+                      <label htmlFor={`workflow-action-user-${index}`}>
+                        User
+                      </label>
+                      <select
+                        id={`workflow-action-user-${index}`}
+                        onChange={(event) =>
+                          updateWorkflowAction(index, {
+                            userId: event.target.value,
+                          })
+                        }
+                        required
+                        value={action.userId}
+                      >
+                        <option value="">Select a member</option>
+                        {workflowMembers.map((member) => (
+                          <option key={member.userId} value={member.userId}>
+                            {member.user.name} · {member.user.email}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {action.type === "SET_TASK_PRIORITY" && (
+                    <div>
+                      <label htmlFor={`workflow-action-priority-${index}`}>
+                        Priority
+                      </label>
+                      <select
+                        id={`workflow-action-priority-${index}`}
+                        onChange={(event) =>
+                          updateWorkflowAction(index, {
+                            priority: event.target.value,
+                          } as Partial<WorkflowActionInput>)
+                        }
+                        value={action.priority}
+                      >
+                        <option value="LOW">Low</option>
+                        <option value="NORMAL">Normal</option>
+                        <option value="HIGH">High</option>
+                        <option value="URGENT">Urgent</option>
+                      </select>
+                    </div>
+                  )}
+                  {action.type === "SET_TASK_STATUS" && (
+                    <div>
+                      <label htmlFor={`workflow-action-status-${index}`}>
+                        Status
+                      </label>
+                      <select
+                        id={`workflow-action-status-${index}`}
+                        onChange={(event) =>
+                          updateWorkflowAction(index, {
+                            status: event.target.value,
+                          } as Partial<WorkflowActionInput>)
+                        }
+                        value={action.status}
+                      >
+                        {taskStatuses.map((status) => (
+                          <option key={status} value={status}>
+                            {statusLabel(status)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  {action.type === "NOTIFY_USER" && (
+                    <>
+                      <div>
+                        <label htmlFor={`workflow-action-title-${index}`}>
+                          Title <span className="optional-label">optional</span>
+                        </label>
+                        <input
+                          id={`workflow-action-title-${index}`}
+                          maxLength={200}
+                          onChange={(event) =>
+                            updateWorkflowAction(index, {
+                              title: event.target.value,
+                            } as Partial<WorkflowActionInput>)
+                          }
+                          value={action.title ?? ""}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor={`workflow-action-body-${index}`}>
+                          Body <span className="optional-label">optional</span>
+                        </label>
+                        <input
+                          id={`workflow-action-body-${index}`}
+                          maxLength={2000}
+                          onChange={(event) =>
+                            updateWorkflowAction(index, {
+                              body: event.target.value,
+                            } as Partial<WorkflowActionInput>)
+                          }
+                          value={action.body ?? ""}
+                        />
+                      </div>
+                    </>
+                  )}
+                  <button
+                    aria-label={`Remove action ${index + 1}`}
+                    className="button button-secondary workflow-action-remove"
+                    disabled={workflowActions.length === 1}
+                    onClick={() =>
+                      setWorkflowActions((actions) =>
+                        actions.filter(
+                          (_, actionIndex) => actionIndex !== index,
+                        ),
+                      )
+                    }
+                    type="button"
+                  >
+                    Remove
+                  </button>
+                </div>
+              ))}
+              <button
+                className="button button-secondary workflow-add-action"
+                disabled={workflowActions.length >= 10}
+                onClick={() =>
+                  setWorkflowActions((actions) => [
+                    ...actions,
+                    { type: "NOTIFY_USER", userId: "" },
+                  ])
+                }
+                type="button"
+              >
+                Add action
+              </button>
+              <p className="form-note">
+                Workflow-applied changes do not trigger additional workflow
+                rules.
+              </p>
+
+              {workflowError && (
+                <p className="form-error" role="alert">
+                  {workflowError}
+                </p>
+              )}
+              <div className="modal-actions">
+                <button
+                  className="button button-secondary"
+                  disabled={workflowSubmitting}
+                  onClick={() => {
+                    setShowWorkflowForm(false);
+                    resetWorkflowForm();
+                  }}
+                  type="button"
+                >
+                  Cancel
+                </button>
+                <button
+                  className="button button-primary"
+                  disabled={workflowSubmitting || workflowMembersLoading}
+                  type="submit"
+                >
+                  {workflowSubmitting
+                    ? "Saving…"
+                    : editingWorkflow
+                      ? "Save rule"
+                      : "Create rule"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {showTeamForm && (
         <div className="modal-backdrop">
           <section
@@ -9204,6 +10178,58 @@ export default function Home() {
     setView("notifications");
   }
 
+  const handleLoadWorkflows = useCallback(async () => {
+    const [workflowsResponse, executionsResponse] = await Promise.all([
+      api.workflows(token, organizationId),
+      api.workflowExecutions(token, organizationId),
+    ]);
+    return {
+      workflows: workflowsResponse.workflows,
+      executions: executionsResponse.executions,
+    };
+  }, [organizationId, token]);
+
+  async function handleCreateWorkflow(data: {
+    name: string;
+    event: string;
+    enabled?: boolean;
+    conditions: Record<string, string>;
+    actions: WorkflowActionInput[];
+  }) {
+    await api.createWorkflow(token, organizationId, data);
+  }
+
+  async function handleUpdateWorkflow(
+    workflow: WorkflowRuleRecord,
+    data: {
+      name: string;
+      event: string;
+      enabled?: boolean;
+      conditions: Record<string, string>;
+      actions: WorkflowActionInput[];
+    },
+  ) {
+    await api.updateWorkflow(
+      token,
+      organizationId,
+      workflow.id,
+      data,
+      workflow.version,
+    );
+  }
+
+  async function handleDeleteWorkflow(workflow: WorkflowRuleRecord) {
+    await api.deleteWorkflow(token, organizationId, workflow.id);
+  }
+
+  async function handleRetryWorkflowExecution(executionId: string) {
+    await api.retryWorkflowExecution(token, organizationId, executionId);
+  }
+
+  async function handleOpenAutomations() {
+    setView("automations");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -9377,6 +10403,7 @@ export default function Home() {
         onOpenTeams={handleOpenTeams}
         onOpenAnalytics={handleOpenAnalytics}
         onOpenNotifications={handleOpenNotifications}
+        onOpenAutomations={handleOpenAutomations}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -9422,6 +10449,11 @@ export default function Home() {
         onLoadUnreadNotificationCount={handleLoadUnreadNotificationCount}
         onMarkNotificationRead={handleMarkNotificationRead}
         onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+        onLoadWorkflows={handleLoadWorkflows}
+        onCreateWorkflow={handleCreateWorkflow}
+        onUpdateWorkflow={handleUpdateWorkflow}
+        onDeleteWorkflow={handleDeleteWorkflow}
+        onRetryWorkflowExecution={handleRetryWorkflowExecution}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

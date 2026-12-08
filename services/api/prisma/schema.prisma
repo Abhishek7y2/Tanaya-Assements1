@@ -94,6 +94,16 @@ enum NotificationType {
   TASK_MENTIONED
   TASK_COMMENT_ADDED
   TASK_DUE_SOON
+  WORKFLOW_NOTIFICATION
+}
+
+enum WorkflowExecutionStatus {
+  PENDING
+  RUNNING
+  SUCCEEDED
+  FAILED
+  DEAD
+  SKIPPED
 }
 
 enum NotificationDeliveryStatus {
@@ -160,6 +170,7 @@ model Organization {
   activityEvents         ActivityEvent[]
   auditLogs              AuditLog[]
   workflowRules          WorkflowRule[]
+  workflowExecutions     WorkflowExecution[]
 
   @@index([status, createdAt])
 }
@@ -536,12 +547,41 @@ model WorkflowRule {
   conditions     Json
   actions        Json
   enabled        Boolean       @default(true)
+  version        Int           @default(1)
   createdAt      DateTime      @default(now())
   updatedAt      DateTime      @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
-  createdBy    User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  executions   WorkflowExecution[]
 
   @@unique([id, organizationId])
   @@index([organizationId, enabled, event])
+}
+
+model WorkflowExecution {
+  id             String                  @id @default(cuid())
+  organizationId String
+  ruleId         String
+  event          WorkflowEvent
+  status         WorkflowExecutionStatus @default(PENDING)
+  attempts       Int                     @default(0)
+  idempotencyKey String
+  sourceType     String
+  sourceId       String
+  payload        Json
+  result         Json?
+  lastError      String?
+  nextAttemptAt  DateTime                @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  rule         WorkflowRule @relation(fields: [ruleId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, ruleId, createdAt])
 }

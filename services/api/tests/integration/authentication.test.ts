@@ -12,6 +12,8 @@ import { hashPassword } from "../../src/security/password.js";
 import { verifyAccessToken } from "../../src/security/tokens.js";
 import { enqueueNotificationDelivery } from "../../src/notifications/notification-queue.js";
 import { processNotificationDelivery } from "../../src/notifications/notification-processor.js";
+import { enqueueWorkflowExecution } from "../../src/workflows/workflow-queue.js";
+import { processWorkflowExecution } from "../../src/workflows/workflow-processor.js";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl)
@@ -2142,6 +2144,210 @@ describe("authentication and organization authorization", () => {
         .set("authorization", `Bearer ${memberAccessToken}`);
       expect(unreadAfterMarkAll.body.data.count).toBe(0);
 
+      const memberWorkflowsDenied = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/workflows`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(memberWorkflowsDenied.status).toBe(403);
+
+      const invalidWorkflowUser = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/workflows`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Invalid workflow user",
+          event: "TASK_CREATED",
+          conditions: {},
+          actions: [{ type: "NOTIFY_USER", userId: `missing-user-${suffix}` }],
+        });
+      expect(invalidWorkflowUser.status).toBe(400);
+      expect(invalidWorkflowUser.body.error.code).toBe("INVALID_WORKFLOW_USER");
+
+      const urgentWorkflow = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/workflows`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Urgent triage",
+          event: "TASK_CREATED",
+          enabled: true,
+          conditions: { priority: "URGENT" },
+          actions: [
+            { type: "NOTIFY_USER", userId: member.id },
+            { type: "SET_TASK_PRIORITY", priority: "HIGH" },
+          ],
+        });
+      expect(urgentWorkflow.status).toBe(201);
+      const urgentWorkflowId = urgentWorkflow.body.data.workflow.id as string;
+      expect(urgentWorkflow.body.data.workflow).toMatchObject({
+        name: "Urgent triage",
+        event: "TASK_CREATED",
+        enabled: true,
+        version: 1,
+      });
+
+      const workflowTaskCreated = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ title: "Workflow urgent task", priority: "URGENT" });
+      expect(workflowTaskCreated.status).toBe(201);
+      const workflowTaskId = workflowTaskCreated.body.data.task.id as string;
+
+      const urgentExecutions = await prisma.workflowExecution.findMany({
+        where: { organizationId: orgA.id, ruleId: urgentWorkflowId },
+      });
+      expect(urgentExecutions).toHaveLength(1);
+      expect(urgentExecutions[0]).toMatchObject({
+        status: "PENDING",
+        sourceId: workflowTaskId,
+      });
+      expect(await enqueueWorkflowExecution(urgentExecutions[0].id)).toBe(
+        false,
+      );
+      expect(await processWorkflowExecution(urgentExecutions[0].id)).toBe(
+        "succeeded",
+      );
+      expect(await processWorkflowExecution(urgentExecutions[0].id)).toBe(
+        "already-succeeded",
+      );
+      const workflowTaskAfterProcessing = await prisma.task.findUnique({
+        where: { id: workflowTaskId },
+      });
+      expect(workflowTaskAfterProcessing).toMatchObject({
+        priority: "HIGH",
+        version: 2,
+      });
+      expect(
+        await prisma.notification.count({
+          where: {
+            organizationId: orgA.id,
+            userId: member.id,
+            type: "WORKFLOW_NOTIFICATION",
+          },
+        }),
+      ).toBe(1);
+
+      const nonMatchingWorkflowTask = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ title: "Workflow normal task", priority: "NORMAL" });
+      expect(nonMatchingWorkflowTask.status).toBe(201);
+      expect(
+        await prisma.workflowExecution.count({
+          where: { organizationId: orgA.id, ruleId: urgentWorkflowId },
+        }),
+      ).toBe(1);
+
+      const staleWorkflowPatch = await request(app)
+        .patch(`/api/v1/organizations/${orgA.id}/workflows/${urgentWorkflowId}`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ name: "Stale workflow", expectedVersion: 99 });
+      expect(staleWorkflowPatch.status).toBe(409);
+
+      const doneWorkflow = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/workflows`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Done ping",
+          event: "TASK_STATUS_CHANGED",
+          conditions: { toStatus: "DONE" },
+          actions: [{ type: "NOTIFY_USER", userId: pmUser.id }],
+        });
+      expect(doneWorkflow.status).toBe(201);
+      const doneWorkflowId = doneWorkflow.body.data.workflow.id as string;
+
+      const workflowTaskStatusChanged = await request(app)
+        .patch(
+          `/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks/${workflowTaskId}/status`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ status: "DONE", expectedVersion: 2 });
+      expect(workflowTaskStatusChanged.status).toBe(200);
+
+      const doneExecutions = await prisma.workflowExecution.findMany({
+        where: { organizationId: orgA.id, ruleId: doneWorkflowId },
+      });
+      expect(doneExecutions).toHaveLength(1);
+      expect(await processWorkflowExecution(doneExecutions[0].id)).toBe(
+        "succeeded",
+      );
+      expect(
+        await prisma.notification.count({
+          where: {
+            organizationId: orgA.id,
+            userId: pmUser.id,
+            type: "WORKFLOW_NOTIFICATION",
+          },
+        }),
+      ).toBe(1);
+
+      const disabledWorkflow = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/workflows`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Disabled urgent rule",
+          event: "TASK_CREATED",
+          enabled: false,
+          conditions: { priority: "URGENT" },
+          actions: [{ type: "NOTIFY_USER", userId: member.id }],
+        });
+      expect(disabledWorkflow.status).toBe(201);
+      const disabledWorkflowId = disabledWorkflow.body.data.workflow
+        .id as string;
+      const disabledRuleTask = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ title: "Another workflow urgent task", priority: "URGENT" });
+      expect(disabledRuleTask.status).toBe(201);
+      expect(
+        await prisma.workflowExecution.count({
+          where: { organizationId: orgA.id, ruleId: disabledWorkflowId },
+        }),
+      ).toBe(0);
+
+      const failingWorkflow = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/workflows`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Assign non-project member",
+          event: "TASK_CREATED",
+          conditions: { priority: "LOW" },
+          actions: [{ type: "ASSIGN_TASK", userId: candidateUser.id }],
+        });
+      expect(failingWorkflow.status).toBe(201);
+      const failingWorkflowId = failingWorkflow.body.data.workflow.id as string;
+      const lowPriorityTask = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ title: "Workflow low task", priority: "LOW" });
+      expect(lowPriorityTask.status).toBe(201);
+      const failingExecution = await prisma.workflowExecution.findFirst({
+        where: { organizationId: orgA.id, ruleId: failingWorkflowId },
+      });
+      expect(failingExecution).not.toBeNull();
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        await expect(
+          processWorkflowExecution(failingExecution!.id),
+        ).rejects.toThrow();
+      }
+      const deadExecution = await prisma.workflowExecution.findUnique({
+        where: { id: failingExecution!.id },
+      });
+      expect(deadExecution).toMatchObject({ status: "DEAD", attempts: 3 });
+
+      const retryDeadExecution = await request(app)
+        .post(
+          `/api/v1/organizations/${orgA.id}/workflow-executions/${failingExecution!.id}/retry`,
+        )
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(retryDeadExecution.status).toBe(200);
+      expect(retryDeadExecution.body.data.execution).toMatchObject({
+        status: "PENDING",
+        attempts: 0,
+      });
+
+      const crossTenantWorkflows = await request(app)
+        .get(`/api/v1/organizations/${orgB.id}/workflows`)
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(crossTenantWorkflows.status).toBe(404);
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);
@@ -2240,6 +2446,12 @@ describe("authentication and organization authorization", () => {
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.notification.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.workflowExecution.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.workflowRule.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.projectMembership.deleteMany({

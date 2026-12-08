@@ -34,6 +34,13 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `GET /api/v1/organizations/:organizationId/notifications/unread-count` — unread notification count for the signed-in user.
 - `POST /api/v1/organizations/:organizationId/notifications/read-all` — mark all of the signed-in user’s notifications as read.
 - `PATCH /api/v1/organizations/:organizationId/notifications/:notificationId/read` — mark one of the signed-in user’s notifications read/unread.
+- `GET /api/v1/organizations/:organizationId/workflows` — list workflow rules (owner/project manager/auditor).
+- `POST /api/v1/organizations/:organizationId/workflows` — create a workflow rule with conditions and validated notify/assign/set-priority/set-status actions (owner/project manager).
+- `PATCH /api/v1/organizations/:organizationId/workflows/:workflowId` — edit a rule with `expectedVersion`; stale edits return `409 VERSION_CONFLICT`.
+- `DELETE /api/v1/organizations/:organizationId/workflows/:workflowId` — delete a workflow rule and its executions.
+- `GET /api/v1/organizations/:organizationId/workflow-executions` — list recent workflow executions with attempts/results/errors.
+- `GET /api/v1/organizations/:organizationId/workflow-executions/:executionId` — read one workflow execution.
+- `POST /api/v1/organizations/:organizationId/workflow-executions/:executionId/retry` — reset and queue a failed/dead/pending execution for retry.
 - `GET /api/v1/organizations/:organizationId/tasks` — the authenticated user’s assigned tasks in projects they can access, with update permissions and due-date summary.
 - `POST /api/v1/organizations/:organizationId/projects` — create a project with optional description/start/due dates (OWNER or PROJECT_MANAGER only).
 - `PATCH /api/v1/organizations/:organizationId/projects/:projectId` — edit project name, description, status, or dates with `expectedVersion` (organization owner/project manager or project manager only); stale edits return `409 VERSION_CONFLICT`.
@@ -100,6 +107,7 @@ From the repository root:
 ```bash
 npm run dev --workspace @worksphere/api
 npm run worker:notifications --workspace @worksphere/api
+npm run worker:workflows --workspace @worksphere/api
 npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```

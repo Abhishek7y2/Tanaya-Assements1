@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "worker:notifications": "tsx watch src/workers/notification-worker.ts",
+    "worker:workflows": "tsx watch src/workers/workflow-worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "lint": "eslint src",
