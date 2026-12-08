@@ -25,16 +25,16 @@ submitted by the API.
 
 ## Services
 
-| Service                      | Tech                    | Responsibility                                                                                                                                         |
-| ---------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `apps/web`                   | Next.js 16, React 19    | SPA: overview, projects, tasks, board, calendar, milestones, members, teams, inbox, automations, analytics, integrations, reports, settings, audit log |
-| `services/api`               | Express, Prisma, BullMQ | Versioned business API (`/api/v1`), auth, RBAC, realtime SSE, job producers                                                                            |
-| `services/api` workers       | BullMQ consumers        | Notification/email delivery, workflow execution, webhook delivery, export generation                                                                   |
-| `services/analytics`         | FastAPI                 | Analytics compute (`POST /analytics/compute`) and record processing (`POST /process/task-activity`: JSON, NDJSON, CSV)                                 |
-| PostgreSQL 17                | System of record        | All tenant data (24 Prisma models, 10 migrations)                                                                                                      |
-| Redis 7                      | Queue broker            | BullMQ queues with durable Postgres job records created before enqueue                                                                                 |
-| Mailpit                      | SMTP sandbox            | Local email capture at http://localhost:8025                                                                                                           |
-| MinIO (Compose profile `s3`) | S3-compatible storage   | Optional object storage when `ATTACHMENT_STORAGE_DRIVER=s3`                                                                                            |
+| Service                          | Tech                    | Responsibility                                                                                                                                         |
+| -------------------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `apps/web`                       | Next.js 16, React 19    | SPA: overview, projects, tasks, board, calendar, milestones, members, teams, inbox, automations, analytics, integrations, reports, settings, audit log |
+| `services/api`                   | Express, Prisma, BullMQ | Versioned business API (`/api/v1`), auth, RBAC, realtime SSE, job producers                                                                            |
+| `services/api` workers           | BullMQ consumers        | Notification/email delivery, workflow execution, webhook delivery, export generation                                                                   |
+| `services/analytics`             | FastAPI                 | Analytics compute (`POST /analytics/compute`) and record processing (`POST /process/task-activity`: JSON, NDJSON, CSV)                                 |
+| PostgreSQL 17                    | System of record        | All tenant data (24 Prisma models, 10 migrations)                                                                                                      |
+| Redis 7                          | Queue broker            | BullMQ queues with durable Postgres job records created before enqueue                                                                                 |
+| Mailpit                          | SMTP sandbox            | Local email capture at http://localhost:8025                                                                                                           |
+| MinIO (`s3`) / S3Mock (`s3mock`) | S3-compatible storage   | Optional object storage when `ATTACHMENT_STORAGE_DRIVER=s3`; S3 path verified against S3Mock (MinIO image pull unavailable from dev network)           |
 
 ## Key flows
 

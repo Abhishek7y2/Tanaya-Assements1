@@ -46,6 +46,10 @@ docker compose --profile s3 up   # additionally MinIO; set ATTACHMENT_STORAGE_DR
 - Analytics: http://localhost:8000/health/live · Mailpit: http://localhost:8025
 - Attachments/exports default to the shared `worksphere-storage` volume
   (`ATTACHMENT_STORAGE_ROOT=/data/storage`) so API and workers see the same files.
+- S3-compatible alternatives: MinIO under `--profile s3`, or Adobe S3Mock
+  under `--profile s3mock` (port 9090) with
+  `ATTACHMENT_STORAGE_DRIVER=s3 ATTACHMENT_S3_ENDPOINT=http://s3mock:9090`.
+  S3Mock is in-memory — objects do not survive its restart (verified).
 - The API container runs `prisma migrate deploy` on startup.
 
 ## Backup and restore
