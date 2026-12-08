@@ -170,6 +170,36 @@ export interface WorkflowExecutionRecord {
   rule: { id: string; name: string; event: string; enabled: boolean };
 }
 
+export interface WebhookEndpointRecord {
+  id: string;
+  name: string;
+  url: string;
+  events: string[];
+  enabled: boolean;
+  version: number;
+  createdAt: string;
+  updatedAt: string;
+  createdBy: { id: string; name: string; email: string };
+  counts: { deliveries: number };
+}
+
+export interface WebhookDeliveryRecord {
+  id: string;
+  eventType: string;
+  sourceId: string;
+  idempotencyKey: string;
+  status: string;
+  attempts: number;
+  responseStatus: number | null;
+  lastError: string | null;
+  payload: unknown;
+  nextAttemptAt: string;
+  sentAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  endpoint: { id: string; name: string; url: string; enabled: boolean };
+}
+
 export interface DashboardData {
   organization: { id: string; name: string };
   summary: {
@@ -750,6 +780,67 @@ export const api = {
   createRealtimeTicket(token: string, organizationId: string) {
     return request<{ ticket: string; expiresAt: string }>(
       `/organizations/${organizationId}/realtime-tickets`,
+      { token, method: "POST" },
+    );
+  },
+  webhooks(token: string, organizationId: string) {
+    return request<{ webhooks: WebhookEndpointRecord[] }>(
+      `/organizations/${organizationId}/webhooks`,
+      { token },
+    );
+  },
+  createWebhook(
+    token: string,
+    organizationId: string,
+    data: { name: string; url: string; events: string[]; enabled?: boolean },
+  ) {
+    return request<{ webhook: WebhookEndpointRecord; secret: string }>(
+      `/organizations/${organizationId}/webhooks`,
+      { token, method: "POST", body: data },
+    );
+  },
+  updateWebhook(
+    token: string,
+    organizationId: string,
+    webhookId: string,
+    data: {
+      name?: string;
+      url?: string;
+      events?: string[];
+      enabled?: boolean;
+    },
+    expectedVersion: number,
+  ) {
+    return request<{ webhook: WebhookEndpointRecord }>(
+      `/organizations/${organizationId}/webhooks/${webhookId}`,
+      { token, method: "PATCH", body: { ...data, expectedVersion } },
+    );
+  },
+  deleteWebhook(token: string, organizationId: string, webhookId: string) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/webhooks/${webhookId}`,
+      { token, method: "DELETE" },
+    );
+  },
+  testWebhook(token: string, organizationId: string, webhookId: string) {
+    return request<{ delivery: WebhookDeliveryRecord }>(
+      `/organizations/${organizationId}/webhooks/${webhookId}/test`,
+      { token, method: "POST" },
+    );
+  },
+  webhookDeliveries(token: string, organizationId: string) {
+    return request<{ deliveries: WebhookDeliveryRecord[] }>(
+      `/organizations/${organizationId}/webhook-deliveries`,
+      { token },
+    );
+  },
+  retryWebhookDelivery(
+    token: string,
+    organizationId: string,
+    deliveryId: string,
+  ) {
+    return request<{ delivery: WebhookDeliveryRecord }>(
+      `/organizations/${organizationId}/webhook-deliveries/${deliveryId}/retry`,
       { token, method: "POST" },
     );
   },

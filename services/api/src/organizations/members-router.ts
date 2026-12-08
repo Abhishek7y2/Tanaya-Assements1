@@ -13,6 +13,7 @@ import {
   requireOrganizationRole,
   type AuthContext,
 } from "../auth/auth-middleware.js";
+import { sendEmail } from "../notifications/email-provider.js";
 
 export const organizationMembersRouter = Router();
 
@@ -114,6 +115,25 @@ const invitationSelect = {
     select: { id: true, name: true, email: true },
   },
 } as const;
+
+async function sendInvitationEmail(email: string, token: string) {
+  const origin = process.env.WEB_ORIGIN ?? "http://localhost:3001";
+  try {
+    await sendEmail({
+      to: email,
+      subject: "You've been invited to WorkSphere",
+      text: `Accept your invitation:\n${origin}/?invite=${token}\n\nThis link expires in 7 days.`,
+    });
+  } catch (cause) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        message: "invitation_email_failed",
+        error: cause instanceof Error ? cause.message : "unknown error",
+      }),
+    );
+  }
+}
 
 organizationMembersRouter.get(
   "/:organizationId/members",
@@ -517,6 +537,7 @@ organizationMembersRouter.post(
       });
       return;
     }
+    await sendInvitationEmail(result.invitation.email, token);
     res.status(201).json({
       data: {
         invitation: shapeInvitation(result.invitation),
@@ -626,6 +647,7 @@ organizationMembersRouter.post(
       });
       return;
     }
+    await sendInvitationEmail(result.invitation.email, token);
     res.status(200).json({
       data: {
         invitation: shapeInvitation(result.invitation),

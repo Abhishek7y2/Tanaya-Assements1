@@ -15,7 +15,11 @@ export interface CreateNotificationInput {
 export async function createNotification(
   tx: Prisma.TransactionClient,
   input: CreateNotificationInput,
-): Promise<{ notificationId: string; deliveryId: string } | null> {
+): Promise<{
+  notificationId: string;
+  deliveryId: string;
+  deliveryIds: string[];
+} | null> {
   if (input.actorId && input.recipientUserId === input.actorId) return null;
 
   const notification = await tx.notification.upsert({
@@ -55,5 +59,24 @@ export async function createNotification(
     },
     select: { id: true },
   });
-  return { notificationId: notification.id, deliveryId: delivery.id };
+  const emailDelivery = await tx.notificationDelivery.upsert({
+    where: {
+      notificationId_channel: {
+        notificationId: notification.id,
+        channel: "EMAIL",
+      },
+    },
+    update: {},
+    create: {
+      organizationId: input.organizationId,
+      notificationId: notification.id,
+      channel: "EMAIL",
+    },
+    select: { id: true },
+  });
+  return {
+    notificationId: notification.id,
+    deliveryId: delivery.id,
+    deliveryIds: [delivery.id, emailDelivery.id],
+  };
 }

@@ -41,6 +41,8 @@ import {
   type TaskSubtask,
   type TeamInput,
   type TeamRecord,
+  type WebhookDeliveryRecord,
+  type WebhookEndpointRecord,
   type WorkflowActionInput,
   type WorkflowExecutionRecord,
   type WorkflowRuleRecord,
@@ -59,7 +61,8 @@ type WorkspaceView =
   | "teams"
   | "analytics"
   | "notifications"
-  | "automations";
+  | "automations"
+  | "integrations";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -627,6 +630,7 @@ function Dashboard({
   onOpenAnalytics,
   onOpenNotifications,
   onOpenAutomations,
+  onOpenIntegrations,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -679,6 +683,12 @@ function Dashboard({
   onUpdateWorkflow,
   onDeleteWorkflow,
   onRetryWorkflowExecution,
+  onLoadIntegrations,
+  onCreateWebhook,
+  onUpdateWebhook,
+  onDeleteWebhook,
+  onTestWebhook,
+  onRetryWebhookDelivery,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -711,6 +721,7 @@ function Dashboard({
   onOpenAnalytics: () => Promise<void>;
   onOpenNotifications: () => Promise<void>;
   onOpenAutomations: () => Promise<void>;
+  onOpenIntegrations: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -861,6 +872,23 @@ function Dashboard({
   ) => Promise<void>;
   onDeleteWorkflow: (workflow: WorkflowRuleRecord) => Promise<void>;
   onRetryWorkflowExecution: (executionId: string) => Promise<void>;
+  onLoadIntegrations: () => Promise<{
+    webhooks: WebhookEndpointRecord[];
+    deliveries: WebhookDeliveryRecord[];
+  }>;
+  onCreateWebhook: (data: {
+    name: string;
+    url: string;
+    events: string[];
+    enabled?: boolean;
+  }) => Promise<{ webhook: WebhookEndpointRecord; secret: string }>;
+  onUpdateWebhook: (
+    webhook: WebhookEndpointRecord,
+    data: { enabled: boolean },
+  ) => Promise<void>;
+  onDeleteWebhook: (webhook: WebhookEndpointRecord) => Promise<void>;
+  onTestWebhook: (webhookId: string) => Promise<void>;
+  onRetryWebhookDelivery: (deliveryId: string) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -1071,6 +1099,26 @@ function Dashboard({
   const [workflowMembersLoading, setWorkflowMembersLoading] = useState(false);
   const [workflowSubmitting, setWorkflowSubmitting] = useState(false);
   const [workflowActionId, setWorkflowActionId] = useState("");
+  const [webhooks, setWebhooks] = useState<WebhookEndpointRecord[]>([]);
+  const [webhookDeliveries, setWebhookDeliveries] = useState<
+    WebhookDeliveryRecord[]
+  >([]);
+  const [integrationsLoading, setIntegrationsLoading] = useState(false);
+  const [integrationsError, setIntegrationsError] = useState("");
+  const [integrationsRetry, setIntegrationsRetry] = useState(0);
+  const [integrationNotice, setIntegrationNotice] = useState("");
+  const [integrationError, setIntegrationError] = useState("");
+  const [showWebhookForm, setShowWebhookForm] = useState(false);
+  const [webhookName, setWebhookName] = useState("");
+  const [webhookUrl, setWebhookUrl] = useState("");
+  const [webhookEvents, setWebhookEvents] = useState<string[]>([
+    "TASK_CREATED",
+  ]);
+  const [webhookEnabled, setWebhookEnabled] = useState(true);
+  const [webhookSubmitting, setWebhookSubmitting] = useState(false);
+  const [webhookActionId, setWebhookActionId] = useState("");
+  const [lastWebhookSecret, setLastWebhookSecret] = useState("");
+  const [webhookSecretCopied, setWebhookSecretCopied] = useState(false);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState("");
@@ -1684,6 +1732,45 @@ function Dashboard({
       current = false;
     };
   }, [onLoadOrganizationDirectory, showWorkflowForm]);
+
+  useEffect(() => {
+    if (view !== "integrations") {
+      setWebhooks([]);
+      setWebhookDeliveries([]);
+      setIntegrationsError("");
+      return;
+    }
+    let current = true;
+    setWebhooks([]);
+    setWebhookDeliveries([]);
+    setIntegrationsError("");
+    setIntegrationNotice("");
+    setIntegrationsLoading(true);
+    onLoadIntegrations()
+      .then((response) => {
+        if (current) {
+          setWebhooks(response.webhooks);
+          setWebhookDeliveries(response.deliveries);
+        }
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setWebhooks([]);
+          setWebhookDeliveries([]);
+          setIntegrationsError(
+            cause instanceof Error
+              ? cause.message
+              : "Integrations could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setIntegrationsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [integrationsRetry, onLoadIntegrations, realtimeVersion, view]);
 
   useEffect(() => {
     setTaskDetailNotice("");
@@ -2623,6 +2710,125 @@ function Dashboard({
     }
   }
 
+  async function reloadIntegrations() {
+    const response = await onLoadIntegrations();
+    setWebhooks(response.webhooks);
+    setWebhookDeliveries(response.deliveries);
+    return response;
+  }
+
+  function resetWebhookForm() {
+    setWebhookName("");
+    setWebhookUrl("");
+    setWebhookEvents(["TASK_CREATED"]);
+    setWebhookEnabled(true);
+  }
+
+  async function submitWebhook(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setWebhookSubmitting(true);
+    setIntegrationError("");
+    try {
+      const result = await onCreateWebhook({
+        name: webhookName.trim(),
+        url: webhookUrl.trim(),
+        events: webhookEvents,
+        enabled: webhookEnabled,
+      });
+      setLastWebhookSecret(result.secret);
+      setWebhookSecretCopied(false);
+      await reloadIntegrations();
+      resetWebhookForm();
+      setShowWebhookForm(false);
+      setIntegrationNotice(
+        "Webhook created. Store its signing secret now; it will not be shown again.",
+      );
+    } catch (cause) {
+      setIntegrationError(
+        cause instanceof Error
+          ? cause.message
+          : "Webhook could not be created.",
+      );
+    } finally {
+      setWebhookSubmitting(false);
+    }
+  }
+
+  async function toggleWebhookEnabled(webhook: WebhookEndpointRecord) {
+    setWebhookActionId(webhook.id);
+    setIntegrationError("");
+    setIntegrationNotice("");
+    try {
+      await onUpdateWebhook(webhook, { enabled: !webhook.enabled });
+      await reloadIntegrations();
+    } catch (cause) {
+      setIntegrationError(
+        cause instanceof Error
+          ? cause.message
+          : "Webhook could not be updated.",
+      );
+    } finally {
+      setWebhookActionId("");
+    }
+  }
+
+  async function deleteSelectedWebhook(webhook: WebhookEndpointRecord) {
+    if (!window.confirm(`Delete the ${webhook.name} webhook?`)) return;
+    setWebhookActionId(webhook.id);
+    setIntegrationError("");
+    setIntegrationNotice("");
+    try {
+      await onDeleteWebhook(webhook);
+      await reloadIntegrations();
+    } catch (cause) {
+      setIntegrationError(
+        cause instanceof Error
+          ? cause.message
+          : "Webhook could not be deleted.",
+      );
+    } finally {
+      setWebhookActionId("");
+    }
+  }
+
+  async function testSelectedWebhook(webhook: WebhookEndpointRecord) {
+    setWebhookActionId(webhook.id);
+    setIntegrationError("");
+    setIntegrationNotice("");
+    try {
+      await onTestWebhook(webhook.id);
+      await reloadIntegrations();
+      setIntegrationNotice("Test webhook delivery queued.");
+    } catch (cause) {
+      setIntegrationError(
+        cause instanceof Error
+          ? cause.message
+          : "Test webhook could not be queued.",
+      );
+    } finally {
+      setWebhookActionId("");
+    }
+  }
+
+  async function retrySelectedWebhookDelivery(delivery: WebhookDeliveryRecord) {
+    setWebhookActionId(delivery.id);
+    setIntegrationError("");
+    setIntegrationNotice("");
+    try {
+      await onRetryWebhookDelivery(delivery.id);
+      await reloadIntegrations();
+      setIntegrationNotice("Webhook delivery queued for retry.");
+    } catch (cause) {
+      setIntegrationError(
+        cause instanceof Error
+          ? cause.message
+          : "Webhook delivery could not be retried.",
+      );
+    } finally {
+      setWebhookActionId("");
+    }
+  }
+
   async function reloadMilestones() {
     if (!boardProjectId) return;
     const response = await onLoadMilestones(boardProjectId);
@@ -3477,6 +3683,12 @@ function Dashboard({
             >
               <span className="nav-icon">▥</span>Analytics
             </NavButton>
+            <NavButton
+              active={view === "integrations"}
+              onClick={() => void onOpenIntegrations()}
+            >
+              <span className="nav-icon">↗</span>Integrations
+            </NavButton>
           </div>
         </nav>
 
@@ -3563,31 +3775,35 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "automations"
-                    ? "AUTOMATIONS"
-                    : view === "notifications"
-                      ? "INBOX"
-                      : view === "analytics"
-                        ? "INSIGHTS"
-                        : view === "teams"
-                          ? "TEAMS"
-                          : view === "members"
-                            ? "MEMBERSHIP"
-                            : view === "milestones"
-                              ? "MILESTONE TIMELINE"
-                              : view === "calendar"
-                                ? "TASK CALENDAR"
-                                : view === "board"
-                                  ? "TASK BOARD"
-                                  : view === "list"
-                                    ? "TASK LIST"
-                                    : view === "tasks"
-                                      ? "MY WORK"
-                                      : "OVERVIEW"}
+                  : view === "integrations"
+                    ? "INTEGRATIONS"
+                    : view === "automations"
+                      ? "AUTOMATIONS"
+                      : view === "notifications"
+                        ? "INBOX"
+                        : view === "analytics"
+                          ? "INSIGHTS"
+                          : view === "teams"
+                            ? "TEAMS"
+                            : view === "members"
+                              ? "MEMBERSHIP"
+                              : view === "milestones"
+                                ? "MILESTONE TIMELINE"
+                                : view === "calendar"
+                                  ? "TASK CALENDAR"
+                                  : view === "board"
+                                    ? "TASK BOARD"
+                                    : view === "list"
+                                      ? "TASK LIST"
+                                      : view === "tasks"
+                                        ? "MY WORK"
+                                        : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "integrations" ? (
+                  "Integrations"
                 ) : view === "automations" ? (
                   "Automations"
                 ) : view === "notifications" ? (
@@ -3617,27 +3833,29 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "automations"
-                    ? "Rules that react to task, milestone, and project events."
-                    : view === "notifications"
-                      ? "Assignments, mentions, and task comments that need your attention."
-                      : view === "analytics"
-                        ? "Delivery health, workload, cycle time, and completed work trends."
-                        : view === "teams"
-                          ? "Group people into delivery teams with leads and membership."
-                          : view === "members"
-                            ? "Manage organization access, roles, member status, and invitations."
-                            : view === "milestones"
-                              ? "Track delivery milestones, owners, dates and linked task progress."
-                              : view === "calendar"
-                                ? "See upcoming work and reschedule tasks on the calendar."
-                                : view === "board"
-                                  ? "Plan and move project work through each stage."
-                                  : view === "list"
-                                    ? "Sort, filter, and update tasks across your project."
-                                    : view === "tasks"
-                                      ? "Your assigned work, due dates and current priorities."
-                                      : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "integrations"
+                    ? "Outbound signed webhooks and delivery history."
+                    : view === "automations"
+                      ? "Rules that react to task, milestone, and project events."
+                      : view === "notifications"
+                        ? "Assignments, mentions, and task comments that need your attention."
+                        : view === "analytics"
+                          ? "Delivery health, workload, cycle time, and completed work trends."
+                          : view === "teams"
+                            ? "Group people into delivery teams with leads and membership."
+                            : view === "members"
+                              ? "Manage organization access, roles, member status, and invitations."
+                              : view === "milestones"
+                                ? "Track delivery milestones, owners, dates and linked task progress."
+                                : view === "calendar"
+                                  ? "See upcoming work and reschedule tasks on the calendar."
+                                  : view === "board"
+                                    ? "Plan and move project work through each stage."
+                                    : view === "list"
+                                      ? "Sort, filter, and update tasks across your project."
+                                      : view === "tasks"
+                                        ? "Your assigned work, due dates and current priorities."
+                                        : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -3649,6 +3867,19 @@ function Dashboard({
                     type="button"
                   >
                     <span aria-hidden="true">＋</span> New project
+                  </button>
+                )}
+              </div>
+            ) : view === "integrations" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">{webhooks.length} webhooks</span>
+                {workflowsCanManage && (
+                  <button
+                    className="button button-primary"
+                    onClick={() => setShowWebhookForm(true)}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> New webhook
                   </button>
                 )}
               </div>
@@ -4167,6 +4398,388 @@ function Dashboard({
                   />
                 )}
               </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "integrations" ? (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="Integration summary"
+              >
+                <PortfolioStat
+                  label="Webhooks"
+                  count={webhooks.length}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Enabled"
+                  count={webhooks.filter((webhook) => webhook.enabled).length}
+                  tone="green"
+                />
+                <PortfolioStat
+                  label="Deliveries"
+                  count={webhookDeliveries.length}
+                  tone="blue"
+                />
+                <PortfolioStat
+                  label="Sent"
+                  count={
+                    webhookDeliveries.filter(
+                      (delivery) => delivery.status === "SENT",
+                    ).length
+                  }
+                  tone="amber"
+                />
+              </section>
+
+              {integrationNotice && (
+                <p className="task-detail-notice" role="status">
+                  {integrationNotice}
+                </p>
+              )}
+              {integrationError && (
+                <p className="form-error" role="alert">
+                  {integrationError}
+                </p>
+              )}
+              {lastWebhookSecret && (
+                <div className="invite-link-box">
+                  <label htmlFor="webhook-signing-secret">
+                    Webhook signing secret — shown once
+                  </label>
+                  <div className="invite-link-row">
+                    <input
+                      id="webhook-signing-secret"
+                      readOnly
+                      value={lastWebhookSecret}
+                    />
+                    <button
+                      className="button button-secondary"
+                      onClick={() => {
+                        void navigator.clipboard
+                          ?.writeText(lastWebhookSecret)
+                          .then(() => setWebhookSecretCopied(true))
+                          .catch(() => setWebhookSecretCopied(false));
+                      }}
+                      type="button"
+                    >
+                      {webhookSecretCopied ? "Copied" : "Copy secret"}
+                    </button>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => {
+                        setLastWebhookSecret("");
+                        setWebhookSecretCopied(false);
+                      }}
+                      type="button"
+                    >
+                      Done
+                    </button>
+                  </div>
+                  <p className="form-note">
+                    Verify requests with HMAC-SHA256 over `timestamp.body` using
+                    this secret.
+                  </p>
+                </div>
+              )}
+
+              {showWebhookForm && workflowsCanManage && (
+                <section className="panel portfolio-panel">
+                  <div className="panel-heading portfolio-heading">
+                    <div>
+                      <h2>New webhook</h2>
+                      <p>
+                        Send signed event payloads to an external HTTPS
+                        endpoint.
+                      </p>
+                    </div>
+                  </div>
+                  <form className="task-form" onSubmit={submitWebhook}>
+                    <label htmlFor="webhook-name">Name</label>
+                    <input
+                      id="webhook-name"
+                      maxLength={120}
+                      onChange={(event) => setWebhookName(event.target.value)}
+                      placeholder="e.g. CRM sync"
+                      required
+                      value={webhookName}
+                    />
+                    <label htmlFor="webhook-url">Endpoint URL</label>
+                    <input
+                      id="webhook-url"
+                      onChange={(event) => setWebhookUrl(event.target.value)}
+                      placeholder="https://example.com/webhooks/workpipeline"
+                      required
+                      type="url"
+                      value={webhookUrl}
+                    />
+                    <label>
+                      <input
+                        checked={webhookEnabled}
+                        onChange={(event) =>
+                          setWebhookEnabled(event.target.checked)
+                        }
+                        type="checkbox"
+                      />{" "}
+                      Enabled
+                    </label>
+                    <span className="team-member-picker-label">Events</span>
+                    <div className="webhook-events-picker">
+                      {[
+                        "TASK_CREATED",
+                        "TASK_UPDATED",
+                        "TASK_STATUS_CHANGED",
+                        "TASK_ASSIGNED",
+                        "TASK_COMPLETED",
+                        "TASK_BULK_UPDATED",
+                        "TASK_COMMENT_ADDED",
+                        "ATTACHMENT_ADDED",
+                        "ATTACHMENT_DELETED",
+                        "MILESTONE_CREATED",
+                        "MILESTONE_UPDATED",
+                        "PROJECT_UPDATED",
+                      ].map((eventType) => (
+                        <label
+                          className="team-member-option"
+                          htmlFor={`webhook-event-${eventType}`}
+                          key={eventType}
+                        >
+                          <input
+                            aria-label={`Subscribe to ${displayRole(eventType)} events`}
+                            checked={webhookEvents.includes(eventType)}
+                            id={`webhook-event-${eventType}`}
+                            onChange={(event) =>
+                              setWebhookEvents((selected) =>
+                                event.target.checked
+                                  ? [...selected, eventType]
+                                  : selected.filter(
+                                      (item) => item !== eventType,
+                                    ),
+                              )
+                            }
+                            type="checkbox"
+                          />
+                          <span>
+                            <strong>{displayRole(eventType)}</strong>
+                          </span>
+                        </label>
+                      ))}
+                    </div>
+                    <div className="modal-actions">
+                      <button
+                        className="button button-secondary"
+                        disabled={webhookSubmitting}
+                        onClick={() => {
+                          setShowWebhookForm(false);
+                          resetWebhookForm();
+                        }}
+                        type="button"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className="button button-primary"
+                        disabled={
+                          webhookSubmitting || webhookEvents.length === 0
+                        }
+                        type="submit"
+                      >
+                        {webhookSubmitting ? "Creating…" : "Create webhook"}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              )}
+
+              {integrationsLoading ? (
+                <section className="panel">
+                  <div className="task-detail-message" role="status">
+                    Loading integrations…
+                  </div>
+                </section>
+              ) : integrationsError ? (
+                <section className="panel">
+                  <div className="task-detail-message" role="alert">
+                    <p>{integrationsError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setIntegrationsRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                </section>
+              ) : (
+                <>
+                  <section className="panel portfolio-panel">
+                    <div className="panel-heading portfolio-heading">
+                      <div>
+                        <h2>Webhook endpoints</h2>
+                        <p>Signed outbound event deliveries with retries.</p>
+                      </div>
+                      <span className="panel-kicker">
+                        {webhooks.length} endpoints
+                      </span>
+                    </div>
+                    {webhooks.length ? (
+                      <ul className="project-members-list">
+                        {webhooks.map((webhook) => (
+                          <li
+                            className="project-member-row workflow-row"
+                            key={webhook.id}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="task-comment-avatar"
+                            >
+                              ↗
+                            </span>
+                            <div className="project-member-main">
+                              <strong>{webhook.name}</strong>
+                              <small>
+                                {webhook.url} ·{" "}
+                                {webhook.events
+                                  .map((eventType) => displayRole(eventType))
+                                  .join(", ")}{" "}
+                                · {webhook.counts.deliveries} deliveries
+                              </small>
+                            </div>
+                            <span
+                              className={`status-badge ${webhook.enabled ? "green" : "slate"}`}
+                            >
+                              {webhook.enabled ? "Enabled" : "Disabled"}
+                            </span>
+                            {workflowsCanManage && (
+                              <div className="project-row-actions">
+                                <button
+                                  className="button button-secondary project-action-button"
+                                  disabled={webhookActionId === webhook.id}
+                                  onClick={() =>
+                                    void testSelectedWebhook(webhook)
+                                  }
+                                  type="button"
+                                >
+                                  Test
+                                </button>
+                                <button
+                                  className="button button-secondary project-action-button"
+                                  disabled={webhookActionId === webhook.id}
+                                  onClick={() =>
+                                    void toggleWebhookEnabled(webhook)
+                                  }
+                                  type="button"
+                                >
+                                  {webhook.enabled ? "Disable" : "Enable"}
+                                </button>
+                                <button
+                                  className="button button-secondary project-action-button is-danger"
+                                  disabled={webhookActionId === webhook.id}
+                                  onClick={() =>
+                                    void deleteSelectedWebhook(webhook)
+                                  }
+                                  type="button"
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <EmptyState
+                        title="No webhooks yet"
+                        detail={
+                          workflowsCanManage
+                            ? "Create a webhook to send signed task and project events externally."
+                            : "Webhook endpoints will appear here."
+                        }
+                      />
+                    )}
+                  </section>
+
+                  <section className="panel portfolio-panel">
+                    <div className="panel-heading portfolio-heading">
+                      <div>
+                        <h2>Deliveries</h2>
+                        <p>Recent webhook attempts, responses, and errors.</p>
+                      </div>
+                      <span className="panel-kicker">
+                        {webhookDeliveries.length} deliveries
+                      </span>
+                    </div>
+                    {webhookDeliveries.length ? (
+                      <ul className="project-members-list">
+                        {webhookDeliveries.map((delivery) => (
+                          <li
+                            className="project-member-row workflow-row"
+                            key={delivery.id}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="task-comment-avatar"
+                            >
+                              ↗
+                            </span>
+                            <div className="project-member-main">
+                              <strong>
+                                {delivery.endpoint.name} —{" "}
+                                {displayRole(delivery.eventType)}
+                              </strong>
+                              <small>
+                                {delivery.attempts} attempts
+                                {delivery.responseStatus
+                                  ? ` · HTTP ${delivery.responseStatus}`
+                                  : ""}{" "}
+                                · {relativeTime(delivery.createdAt)}
+                                {delivery.lastError
+                                  ? ` · ${delivery.lastError}`
+                                  : ""}
+                              </small>
+                            </div>
+                            <span
+                              className={`status-badge ${statusTone(delivery.status)}`}
+                            >
+                              {displayRole(delivery.status)}
+                            </span>
+                            {workflowsCanManage &&
+                              (delivery.status === "FAILED" ||
+                                delivery.status === "DEAD" ||
+                                delivery.status === "PENDING") && (
+                                <button
+                                  className="button button-secondary project-action-button"
+                                  disabled={webhookActionId === delivery.id}
+                                  onClick={() =>
+                                    void retrySelectedWebhookDelivery(delivery)
+                                  }
+                                  type="button"
+                                >
+                                  {webhookActionId === delivery.id
+                                    ? "Queuing…"
+                                    : "Retry"}
+                                </button>
+                              )}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <EmptyState
+                        title="No deliveries yet"
+                        detail="Matching events and test pings will appear here."
+                      />
+                    )}
+                  </section>
+                </>
+              )}
 
               <footer className="page-footer">
                 <span>
@@ -10329,6 +10942,55 @@ export default function Home() {
     setView("automations");
   }
 
+  const handleLoadIntegrations = useCallback(async () => {
+    const [webhooksResponse, deliveriesResponse] = await Promise.all([
+      api.webhooks(token, organizationId),
+      api.webhookDeliveries(token, organizationId),
+    ]);
+    return {
+      webhooks: webhooksResponse.webhooks,
+      deliveries: deliveriesResponse.deliveries,
+    };
+  }, [organizationId, token]);
+
+  async function handleCreateWebhook(data: {
+    name: string;
+    url: string;
+    events: string[];
+    enabled?: boolean;
+  }) {
+    return api.createWebhook(token, organizationId, data);
+  }
+
+  async function handleUpdateWebhook(
+    webhook: WebhookEndpointRecord,
+    data: { enabled: boolean },
+  ) {
+    await api.updateWebhook(
+      token,
+      organizationId,
+      webhook.id,
+      data,
+      webhook.version,
+    );
+  }
+
+  async function handleDeleteWebhook(webhook: WebhookEndpointRecord) {
+    await api.deleteWebhook(token, organizationId, webhook.id);
+  }
+
+  async function handleTestWebhook(webhookId: string) {
+    await api.testWebhook(token, organizationId, webhookId);
+  }
+
+  async function handleRetryWebhookDelivery(deliveryId: string) {
+    await api.retryWebhookDelivery(token, organizationId, deliveryId);
+  }
+
+  async function handleOpenIntegrations() {
+    setView("integrations");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -10504,6 +11166,7 @@ export default function Home() {
         onOpenAnalytics={handleOpenAnalytics}
         onOpenNotifications={handleOpenNotifications}
         onOpenAutomations={handleOpenAutomations}
+        onOpenIntegrations={handleOpenIntegrations}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -10554,6 +11217,12 @@ export default function Home() {
         onUpdateWorkflow={handleUpdateWorkflow}
         onDeleteWorkflow={handleDeleteWorkflow}
         onRetryWorkflowExecution={handleRetryWorkflowExecution}
+        onLoadIntegrations={handleLoadIntegrations}
+        onCreateWebhook={handleCreateWebhook}
+        onUpdateWebhook={handleUpdateWebhook}
+        onDeleteWebhook={handleDeleteWebhook}
+        onTestWebhook={handleTestWebhook}
+        onRetryWebhookDelivery={handleRetryWebhookDelivery}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

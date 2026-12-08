@@ -1,5 +1,6 @@
 import { MembershipStatus, NotificationDeliveryStatus } from "@prisma/client";
 import { prisma } from "../db/prisma.js";
+import { sendEmail } from "./email-provider.js";
 
 export type NotificationProcessingResult =
   "sent" | "already-sent" | "dead" | "not-found";
@@ -16,6 +17,8 @@ export async function processNotificationDelivery(
           id: true,
           organizationId: true,
           userId: true,
+          title: true,
+          body: true,
         },
       },
     },
@@ -30,7 +33,7 @@ export async function processNotificationDelivery(
       userId: delivery.notification.userId,
       status: MembershipStatus.ACTIVE,
     },
-    select: { id: true },
+    select: { id: true, user: { select: { email: true } } },
   });
   const attempts = delivery.attempts + 1;
   if (!recipient) {
@@ -56,9 +59,15 @@ export async function processNotificationDelivery(
   });
 
   try {
+    if (delivery.channel === "EMAIL") {
+      await sendEmail({
+        to: recipient.user.email,
+        subject: delivery.notification.title,
+        text: `${delivery.notification.body}\n\nOpen WorkSphere to view details.`,
+      });
+    }
     // The in-app delivery is represented by the durable notification record
-    // itself. An email/push provider can be added behind this boundary
-    // without changing producers or BullMQ job payloads.
+    // itself. Email is sent through the replaceable provider above.
     await prisma.notificationDelivery.update({
       where: { id: deliveryId },
       data: {

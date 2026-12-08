@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import { createServer } from "node:http";
 import {
   MembershipStatus,
   OrganizationRole,
@@ -15,6 +16,7 @@ import { processNotificationDelivery } from "../../src/notifications/notificatio
 import { enqueueWorkflowExecution } from "../../src/workflows/workflow-queue.js";
 import { processWorkflowExecution } from "../../src/workflows/workflow-processor.js";
 import { publishOrganizationEvent } from "../../src/realtime/realtime-bus.js";
+import { processWebhookDelivery } from "../../src/webhooks/webhook-processor.js";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl)
@@ -2407,6 +2409,163 @@ describe("authentication and organization authorization", () => {
         });
       }
 
+      const emailAssignedTask = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          title: "Email delivery task",
+          assigneeId: member.id,
+        });
+      expect(emailAssignedTask.status).toBe(201);
+      const emailTaskId = emailAssignedTask.body.data.task.id as string;
+      const emailDelivery = await prisma.notificationDelivery.findFirst({
+        where: {
+          organizationId: orgA.id,
+          channel: "EMAIL",
+          notification: { taskId: emailTaskId },
+        },
+      });
+      expect(emailDelivery).not.toBeNull();
+      expect(await processNotificationDelivery(emailDelivery!.id)).toBe("sent");
+      expect(
+        await prisma.notificationDelivery.findUnique({
+          where: { id: emailDelivery!.id },
+        }),
+      ).toMatchObject({ channel: "EMAIL", status: "SENT", attempts: 1 });
+
+      const memberWebhookCreateDenied = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/webhooks`)
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({
+          name: "Denied webhook",
+          url: "https://example.test/hook",
+          events: ["TASK_CREATED"],
+        });
+      expect(memberWebhookCreateDenied.status).toBe(403);
+
+      const invalidWebhookUrl = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/webhooks`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({
+          name: "Invalid webhook",
+          url: "ftp://example.test/hook",
+          events: ["TASK_CREATED"],
+        });
+      expect(invalidWebhookUrl.status).toBe(400);
+
+      const capturedWebhooks: {
+        headers: Record<string, string | string[] | undefined>;
+        body: string;
+      }[] = [];
+      const webhookReceiver = createServer((req, res) => {
+        let body = "";
+        req.on("data", (chunk) => {
+          body += String(chunk);
+        });
+        req.on("end", () => {
+          capturedWebhooks.push({ headers: req.headers, body });
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ received: true }));
+        });
+      });
+      await new Promise<void>((resolve) =>
+        webhookReceiver.listen(0, "127.0.0.1", resolve),
+      );
+      try {
+        const webhookPort = (webhookReceiver.address() as { port: number })
+          .port;
+        const webhookCreated = await request(app)
+          .post(`/api/v1/organizations/${orgA.id}/webhooks`)
+          .set("authorization", `Bearer ${accessToken}`)
+          .send({
+            name: "Local task hook",
+            url: `http://127.0.0.1:${webhookPort}/hook`,
+            events: ["TASK_CREATED"],
+            enabled: true,
+          });
+        expect(webhookCreated.status).toBe(201);
+        const webhookId = webhookCreated.body.data.webhook.id as string;
+        const webhookSecret = webhookCreated.body.data.secret as string;
+        expect(webhookSecret).toBeTruthy();
+
+        const webhookList = await request(app)
+          .get(`/api/v1/organizations/${orgA.id}/webhooks`)
+          .set("authorization", `Bearer ${accessToken}`);
+        expect(webhookList.body.data.webhooks[0].secret).toBeUndefined();
+        expect(
+          webhookList.body.data.webhooks[0].secretEncrypted,
+        ).toBeUndefined();
+
+        const webhookTask = await request(app)
+          .post(`/api/v1/organizations/${orgA.id}/projects/${projectId}/tasks`)
+          .set("authorization", `Bearer ${accessToken}`)
+          .send({ title: "Webhook integration task" });
+        expect(webhookTask.status).toBe(201);
+
+        let webhookDelivery = null;
+        const deliveryDeadline = Date.now() + 3000;
+        while (!webhookDelivery && Date.now() < deliveryDeadline) {
+          webhookDelivery = await prisma.webhookDelivery.findFirst({
+            where: { organizationId: orgA.id, endpointId: webhookId },
+          });
+          if (!webhookDelivery)
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        expect(webhookDelivery).not.toBeNull();
+        expect(await processWebhookDelivery(webhookDelivery!.id)).toBe("sent");
+        expect(capturedWebhooks).toHaveLength(1);
+        const captured = capturedWebhooks[0];
+        const timestamp = captured.headers["x-worksphere-timestamp"] as string;
+        const signature = captured.headers["x-worksphere-signature"] as string;
+        const expectedSignature = createHmac("sha256", webhookSecret)
+          .update(`${timestamp}.${captured.body}`)
+          .digest("hex");
+        expect(signature).toBe(`sha256=${expectedSignature}`);
+        expect(JSON.parse(captured.body)).toMatchObject({
+          event: "TASK_CREATED",
+          organizationId: orgA.id,
+        });
+
+        const testDeliveryResponse = await request(app)
+          .post(`/api/v1/organizations/${orgA.id}/webhooks/${webhookId}/test`)
+          .set("authorization", `Bearer ${accessToken}`);
+        expect(testDeliveryResponse.status).toBe(201);
+        const testDeliveryId = testDeliveryResponse.body.data.delivery
+          .id as string;
+        expect(await processWebhookDelivery(testDeliveryId)).toBe("sent");
+        expect(capturedWebhooks).toHaveLength(2);
+
+        await prisma.webhookDelivery.update({
+          where: { id: testDeliveryId },
+          data: {
+            status: "FAILED",
+            attempts: 3,
+            responseStatus: 500,
+            lastError: "forced failure for retry test",
+          },
+        });
+        const retryResponse = await request(app)
+          .post(
+            `/api/v1/organizations/${orgA.id}/webhook-deliveries/${testDeliveryId}/retry`,
+          )
+          .set("authorization", `Bearer ${accessToken}`);
+        expect(retryResponse.status).toBe(200);
+        expect(retryResponse.body.data.delivery).toMatchObject({
+          status: "PENDING",
+          attempts: 0,
+        });
+        expect(await processWebhookDelivery(testDeliveryId)).toBe("sent");
+      } finally {
+        await new Promise<void>((resolve) => {
+          webhookReceiver.close(() => resolve());
+        });
+      }
+
+      const crossTenantWebhooks = await request(app)
+        .get(`/api/v1/organizations/${orgB.id}/webhooks`)
+        .set("authorization", `Bearer ${accessToken}`);
+      expect(crossTenantWebhooks.status).toBe(404);
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);
@@ -2511,6 +2670,12 @@ describe("authentication and organization authorization", () => {
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.workflowRule.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.webhookDelivery.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.webhookEndpoint.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.projectMembership.deleteMany({

@@ -15,6 +15,7 @@ type RealtimeListener = (event: RealtimeEvent) => void;
 const counters = new Map<string, number>();
 const buffers = new Map<string, RealtimeEvent[]>();
 const subscribers = new Map<string, Set<RealtimeListener>>();
+const globalSubscribers = new Set<RealtimeListener>();
 
 export function publishOrganizationEvent(
   organizationId: string,
@@ -44,6 +45,9 @@ export function publishOrganizationEvent(
   for (const listener of subscribers.get(organizationId) ?? []) {
     listener(event);
   }
+  for (const listener of globalSubscribers) {
+    listener(event);
+  }
   return event;
 }
 
@@ -57,6 +61,15 @@ export function subscribeOrganizationEvents(
   return () => {
     listeners.delete(listener);
     if (!listeners.size) subscribers.delete(organizationId);
+  };
+}
+
+export function subscribeAllOrganizationEvents(
+  listener: RealtimeListener,
+): () => void {
+  globalSubscribers.add(listener);
+  return () => {
+    globalSubscribers.delete(listener);
   };
 }
 

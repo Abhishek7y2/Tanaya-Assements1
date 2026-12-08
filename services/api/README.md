@@ -36,6 +36,13 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `PATCH /api/v1/organizations/:organizationId/notifications/:notificationId/read` — mark one of the signed-in user’s notifications read/unread.
 - `POST /api/v1/organizations/:organizationId/realtime-tickets` — mint a single-use 60-second SSE ticket for the signed-in organization member.
 - `GET /api/v1/organizations/:organizationId/events?ticket=...` — subscribe to the organization realtime stream via Server-Sent Events. Supports `Last-Event-ID` replay from the in-process buffer (last 100 events per organization).
+- `GET /api/v1/organizations/:organizationId/webhooks` — list outbound webhook endpoints without secrets (owner/project manager/auditor).
+- `POST /api/v1/organizations/:organizationId/webhooks` — create a signed webhook endpoint; the signing secret is returned only once.
+- `PATCH /api/v1/organizations/:organizationId/webhooks/:webhookId` — update endpoint fields/enabled state with `expectedVersion`.
+- `DELETE /api/v1/organizations/:organizationId/webhooks/:webhookId` — delete a webhook endpoint and its deliveries.
+- `POST /api/v1/organizations/:organizationId/webhooks/:webhookId/test` — queue a `WEBHOOK_TEST` delivery.
+- `GET /api/v1/organizations/:organizationId/webhook-deliveries` — list recent webhook deliveries.
+- `POST /api/v1/organizations/:organizationId/webhook-deliveries/:deliveryId/retry` — reset and queue a failed/dead/pending webhook delivery.
 - `GET /api/v1/organizations/:organizationId/workflows` — list workflow rules (owner/project manager/auditor).
 - `POST /api/v1/organizations/:organizationId/workflows` — create a workflow rule with conditions and validated notify/assign/set-priority/set-status actions (owner/project manager).
 - `PATCH /api/v1/organizations/:organizationId/workflows/:workflowId` — edit a rule with `expectedVersion`; stale edits return `409 VERSION_CONFLICT`.
@@ -110,6 +117,7 @@ From the repository root:
 npm run dev --workspace @worksphere/api
 npm run worker:notifications --workspace @worksphere/api
 npm run worker:workflows --workspace @worksphere/api
+npm run worker:webhooks --workspace @worksphere/api
 npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```

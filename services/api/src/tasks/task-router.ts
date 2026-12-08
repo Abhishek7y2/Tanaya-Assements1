@@ -2467,6 +2467,7 @@ taskRouter.patch(
         },
       });
       let notificationDeliveryId: string | undefined;
+      let notificationDeliveryIds: string[] = [];
       let workflowExecutionIds: string[] = [];
       if ("assigneeId" in changes) {
         await tx.activityEvent.create({
@@ -2496,6 +2497,7 @@ taskRouter.patch(
             idempotencyKey: `task-assigned:${taskId}:${assigneeId}:v${task.version}`,
           });
           notificationDeliveryId = createdNotification?.deliveryId;
+          notificationDeliveryIds = createdNotification?.deliveryIds ?? [];
         }
       }
       if (changes.status?.to === TaskStatus.DONE) {
@@ -2534,6 +2536,7 @@ taskRouter.patch(
         kind: "updated" as const,
         task,
         notificationDeliveryId,
+        notificationDeliveryIds,
         workflowExecutionIds,
       };
     });
@@ -2580,8 +2583,12 @@ taskRouter.patch(
       });
       return;
     }
-    if (result.kind === "updated" && result.notificationDeliveryId) {
-      await enqueueNotificationDelivery(result.notificationDeliveryId);
+    if (result.kind === "updated") {
+      await Promise.all(
+        result.notificationDeliveryIds.map((deliveryId) =>
+          enqueueNotificationDelivery(deliveryId),
+        ),
+      );
     }
     if (result.kind === "updated") {
       await Promise.all(
@@ -2755,6 +2762,7 @@ taskRouter.post(
         kind: "created" as const,
         subtask: { ...subtask, assignee: subtask.assignee?.user ?? null },
         notificationDeliveryId: createdNotification?.deliveryId,
+        notificationDeliveryIds: createdNotification?.deliveryIds ?? [],
       };
     });
 
@@ -2788,8 +2796,12 @@ taskRouter.post(
       });
       return;
     }
-    if (result.kind === "created" && result.notificationDeliveryId) {
-      await enqueueNotificationDelivery(result.notificationDeliveryId);
+    if (result.kind === "created") {
+      await Promise.all(
+        result.notificationDeliveryIds.map((deliveryId) =>
+          enqueueNotificationDelivery(deliveryId),
+        ),
+      );
     }
     publishOrganizationEvent(organizationId, "TASK_CREATED", {
       projectId,
@@ -3219,7 +3231,7 @@ taskRouter.post(
           idempotencyKey: `comment-mentioned:${comment.id}:${userId}`,
         });
         if (createdNotification)
-          notificationDeliveryIds.push(createdNotification.deliveryId);
+          notificationDeliveryIds.push(...createdNotification.deliveryIds);
       }
       if (
         task.assigneeId &&
@@ -3238,7 +3250,7 @@ taskRouter.post(
           idempotencyKey: `comment-added:${comment.id}:${task.assigneeId}`,
         });
         if (createdNotification)
-          notificationDeliveryIds.push(createdNotification.deliveryId);
+          notificationDeliveryIds.push(...createdNotification.deliveryIds);
       }
       return { kind: "created" as const, comment, notificationDeliveryIds };
     });
@@ -4275,12 +4287,15 @@ taskRouter.post(
       return {
         task: created,
         notificationDeliveryId: createdNotification?.deliveryId,
+        notificationDeliveryIds: createdNotification?.deliveryIds ?? [],
         workflowExecutionIds,
       };
     });
-    if (task.notificationDeliveryId) {
-      await enqueueNotificationDelivery(task.notificationDeliveryId);
-    }
+    await Promise.all(
+      task.notificationDeliveryIds.map((deliveryId) =>
+        enqueueNotificationDelivery(deliveryId),
+      ),
+    );
     await Promise.all(
       task.workflowExecutionIds.map((executionId) =>
         enqueueWorkflowExecution(executionId),

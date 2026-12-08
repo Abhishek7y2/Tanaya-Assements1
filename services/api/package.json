@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "worker:notifications": "tsx watch src/workers/notification-worker.ts",
     "worker:workflows": "tsx watch src/workers/workflow-worker.ts",
+    "worker:webhooks": "tsx watch src/workers/webhook-worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "lint": "eslint src",
@@ -28,7 +29,8 @@
     "express-rate-limit": "^8.2.1",
     "helmet": "^8.1.0",
     "ioredis": "^6.1.1",
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.4"
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
@@ -36,6 +38,7 @@
     "@types/express": "^5.0.3",
     "@types/multer": "^2.3.0",
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/supertest": "^6.0.3",
     "eslint": "^10.16.0",
     "globals": "^16.4.0",

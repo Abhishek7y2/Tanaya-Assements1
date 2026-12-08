@@ -97,6 +97,14 @@ enum NotificationType {
   WORKFLOW_NOTIFICATION
 }
 
+enum WebhookDeliveryStatus {
+  PENDING
+  PROCESSING
+  SENT
+  FAILED
+  DEAD
+}
+
 enum WorkflowExecutionStatus {
   PENDING
   RUNNING
@@ -133,16 +141,17 @@ model User {
 
   memberships        Membership[]
   authSessions       AuthSession[]
-  sentInvitations    Invitation[]    @relation("InvitationSender")
-  acceptedInvites    Invitation[]    @relation("InvitationAcceptor")
-  createdProjects    Project[]       @relation("ProjectCreator")
-  createdTasks       Task[]          @relation("TaskCreator")
+  sentInvitations    Invitation[]      @relation("InvitationSender")
+  acceptedInvites    Invitation[]      @relation("InvitationAcceptor")
+  createdProjects    Project[]         @relation("ProjectCreator")
+  createdTasks       Task[]            @relation("TaskCreator")
   authoredComments   Comment[]
-  actedNotifications Notification[]  @relation("NotificationActor")
+  actedNotifications Notification[]    @relation("NotificationActor")
   uploadedFiles      Attachment[]
   activityEvents     ActivityEvent[]
   auditLogs          AuditLog[]
   createdWorkflows   WorkflowRule[]
+  createdWebhooks    WebhookEndpoint[]
 
   @@index([createdAt])
 }
@@ -171,6 +180,8 @@ model Organization {
   auditLogs              AuditLog[]
   workflowRules          WorkflowRule[]
   workflowExecutions     WorkflowExecution[]
+  webhookEndpoints       WebhookEndpoint[]
+  webhookDeliveries      WebhookDelivery[]
 
   @@index([status, createdAt])
 }
@@ -584,4 +595,50 @@ model WorkflowExecution {
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status, createdAt])
   @@index([organizationId, ruleId, createdAt])
+}
+
+model WebhookEndpoint {
+  id              String   @id @default(cuid())
+  organizationId  String
+  createdById     String
+  name            String
+  url             String
+  secretEncrypted String
+  events          Json
+  enabled         Boolean  @default(true)
+  version         Int      @default(1)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  createdBy    User              @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  deliveries   WebhookDelivery[]
+
+  @@unique([id, organizationId])
+  @@index([organizationId, enabled])
+}
+
+model WebhookDelivery {
+  id             String                @id @default(cuid())
+  organizationId String
+  endpointId     String
+  eventType      String
+  sourceId       String
+  idempotencyKey String
+  status         WebhookDeliveryStatus @default(PENDING)
+  attempts       Int                   @default(0)
+  responseStatus Int?
+  lastError      String?
+  payload        Json
+  nextAttemptAt  DateTime              @default(now())
+  sentAt         DateTime?
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  endpoint     WebhookEndpoint @relation(fields: [endpointId, organizationId], references: [id, organizationId], onDelete: Cascade)
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([organizationId, status, createdAt])
+  @@index([organizationId, endpointId, createdAt])
 }

@@ -20,3 +20,5 @@ process.env.ATTACHMENT_STORAGE_ROOT = mkdtempSync(
 process.env.ANALYTICS_SERVICE_URL = "http://127.0.0.1:9";
 process.env.ANALYTICS_SERVICE_SECRET = "integration-analytics-secret";
 process.env.REDIS_URL = "";
+process.env.MAIL_HOST = "";
+process.env.WEBHOOK_SIGNING_SECRET = "integration-webhook-signing-secret";

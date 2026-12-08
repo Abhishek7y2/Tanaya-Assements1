@@ -32,6 +32,10 @@ import { analyticsRouter } from "../organizations/analytics-router.js";
 import { notificationsRouter } from "../organizations/notifications-router.js";
 import { workflowsRouter } from "../organizations/workflows-router.js";
 import { realtimeRouter } from "../organizations/realtime-router.js";
+import { webhooksRouter } from "../organizations/webhooks-router.js";
+import { startWebhookDispatcher } from "../webhooks/webhook-service.js";
+
+startWebhookDispatcher();
 
 export const authRouter = Router();
 const REFRESH_COOKIE = "worksphere_refresh";
@@ -766,6 +770,7 @@ organizationRouter.use(analyticsRouter);
 organizationRouter.use(notificationsRouter);
 organizationRouter.use(workflowsRouter);
 organizationRouter.use(realtimeRouter);
+organizationRouter.use(webhooksRouter);
 organizationRouter.use(taskRouter);
 organizationRouter.use(dashboardRouter);
 organizationRouter.get(
