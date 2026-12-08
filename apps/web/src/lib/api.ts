@@ -1,4 +1,4 @@
-const API_BASE_URL =
+export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:4000/api/v1";
 
 export interface AuthUser {
@@ -744,6 +744,12 @@ export const api = {
   ) {
     return request<{ execution: WorkflowExecutionRecord }>(
       `/organizations/${organizationId}/workflow-executions/${executionId}/retry`,
+      { token, method: "POST" },
+    );
+  },
+  createRealtimeTicket(token: string, organizationId: string) {
+    return request<{ ticket: string; expiresAt: string }>(
+      `/organizations/${organizationId}/realtime-tickets`,
       { token, method: "POST" },
     );
   },

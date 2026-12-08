@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  API_BASE_URL,
   api,
   ApiError,
   refreshSession,
@@ -599,6 +600,7 @@ function NavButton({
 function Dashboard({
   user,
   view,
+  realtimeVersion,
   organizations,
   organizationId,
   dashboard,
@@ -682,6 +684,7 @@ function Dashboard({
 }: {
   user: AuthUser;
   view: WorkspaceView;
+  realtimeVersion: number;
   organizations: Organization[];
   organizationId: string;
   dashboard: DashboardData;
@@ -1310,7 +1313,7 @@ function Dashboard({
     return () => {
       current = false;
     };
-  }, [onLoadTaskComments, taskCommentRetry, taskDetailTarget]);
+  }, [onLoadTaskComments, realtimeVersion, taskCommentRetry, taskDetailTarget]);
   useEffect(() => {
     if (!taskDetailTarget || !taskDetail?.canUpdate) {
       setCommentMembers([]);
@@ -1414,7 +1417,7 @@ function Dashboard({
     return () => {
       current = false;
     };
-  }, [boardProjectId, milestoneRetry, onLoadMilestones, view]);
+  }, [boardProjectId, milestoneRetry, onLoadMilestones, realtimeVersion, view]);
 
   useEffect(() => {
     if (!showMilestoneForm || !boardProjectId) {
@@ -1583,7 +1586,7 @@ function Dashboard({
     return () => {
       current = false;
     };
-  }, [onLoadUnreadNotificationCount, organizationId]);
+  }, [onLoadUnreadNotificationCount, organizationId, realtimeVersion]);
 
   useEffect(() => {
     if (view !== "notifications") {
@@ -1615,7 +1618,13 @@ function Dashboard({
     return () => {
       current = false;
     };
-  }, [notificationsRetry, notificationsUnreadOnly, onLoadNotifications, view]);
+  }, [
+    notificationsRetry,
+    notificationsUnreadOnly,
+    onLoadNotifications,
+    realtimeVersion,
+    view,
+  ]);
 
   useEffect(() => {
     if (view !== "automations") {
@@ -9328,6 +9337,7 @@ export default function Home() {
       : new URLSearchParams(window.location.search).get("invite"),
   );
   const [view, setView] = useState<WorkspaceView>("overview");
+  const [realtimeVersion, setRealtimeVersion] = useState(0);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [token, setToken] = useState("");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
@@ -9520,6 +9530,95 @@ export default function Home() {
     );
     return () => window.clearTimeout(timer);
   }, [screen, token]);
+
+  useEffect(() => {
+    if (screen !== "dashboard" || !token || !organizationId) return;
+    let cancelled = false;
+    let source: EventSource | null = null;
+    let refreshTimer: number | undefined;
+    let reconnectTimer: number | undefined;
+
+    const scheduleRefresh = () => {
+      window.clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(() => {
+        if (cancelled) return;
+        setRealtimeVersion((version) => version + 1);
+        void loadDashboard(token, organizationId);
+        if (view === "tasks") void loadMyTasks(token, organizationId);
+        if ((view === "board" || view === "list") && boardProjectId)
+          void loadBoardTasks(token, organizationId, boardProjectId);
+        if (view === "calendar") void loadCalendarTasks(token, organizationId);
+        if (view === "projects" || view === "milestones") {
+          void api
+            .projects(token, organizationId)
+            .then((response) => setProjects(response.projects))
+            .catch(() => undefined);
+        }
+      }, 350);
+    };
+
+    const eventTypes = [
+      "TASK_CREATED",
+      "TASK_UPDATED",
+      "TASK_STATUS_CHANGED",
+      "TASK_ASSIGNED",
+      "TASK_COMPLETED",
+      "TASK_BULK_UPDATED",
+      "TASK_COMMENT_ADDED",
+      "ATTACHMENT_ADDED",
+      "ATTACHMENT_DELETED",
+      "MILESTONE_CREATED",
+      "MILESTONE_UPDATED",
+      "PROJECT_UPDATED",
+    ];
+
+    const connect = async () => {
+      if (cancelled) return;
+      try {
+        const { ticket } = await api.createRealtimeTicket(
+          token,
+          organizationId,
+        );
+        if (cancelled) return;
+        source = new EventSource(
+          `${API_BASE_URL}/organizations/${organizationId}/events?ticket=${encodeURIComponent(ticket)}`,
+        );
+        for (const type of eventTypes) {
+          source.addEventListener(type, scheduleRefresh);
+        }
+        source.onmessage = scheduleRefresh;
+        source.onerror = () => {
+          source?.close();
+          source = null;
+          if (!cancelled) {
+            reconnectTimer = window.setTimeout(connect, 3000);
+          }
+        };
+      } catch {
+        if (!cancelled) {
+          reconnectTimer = window.setTimeout(connect, 3000);
+        }
+      }
+    };
+
+    void connect();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(refreshTimer);
+      window.clearTimeout(reconnectTimer);
+      source?.close();
+    };
+  }, [
+    boardProjectId,
+    loadBoardTasks,
+    loadCalendarTasks,
+    loadDashboard,
+    loadMyTasks,
+    organizationId,
+    screen,
+    token,
+    view,
+  ]);
 
   async function handleLogin(email: string, password: string) {
     const auth = await api.login(email, password);
@@ -10381,6 +10480,7 @@ export default function Home() {
       <Dashboard
         dashboard={dashboard}
         view={view}
+        realtimeVersion={realtimeVersion}
         projects={projects}
         boardTasks={boardTasks}
         boardProjectId={boardProjectId}

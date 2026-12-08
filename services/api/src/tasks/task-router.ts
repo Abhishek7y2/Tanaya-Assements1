@@ -24,6 +24,7 @@ import { createNotification } from "../notifications/notification-service.js";
 import { enqueueNotificationDelivery } from "../notifications/notification-queue.js";
 import { recordWorkflowExecutions } from "../workflows/workflow-service.js";
 import { enqueueWorkflowExecution } from "../workflows/workflow-queue.js";
+import { publishOrganizationEvent } from "../realtime/realtime-bus.js";
 import {
   requireAuth,
   requireOrganization,
@@ -955,6 +956,13 @@ taskRouter.patch(
           enqueueWorkflowExecution(executionId),
         ),
       );
+      if (result.updatedCount > 0) {
+        publishOrganizationEvent(organizationId, "TASK_BULK_UPDATED", {
+          projectId,
+          actorId: auth.userId,
+          data: { updatedCount: result.updatedCount, status },
+        });
+      }
       res.status(200).json({ data: { updatedCount: result.updatedCount } });
     } catch (cause) {
       if (cause instanceof BulkTaskUpdateError) {
@@ -1539,6 +1547,11 @@ taskRouter.patch(
         enqueueWorkflowExecution(executionId),
       ),
     );
+    publishOrganizationEvent(organizationId, "PROJECT_UPDATED", {
+      projectId,
+      actorId: auth.userId,
+      data: { status: result.project.status },
+    });
     const completedTasks = result.project.tasks.filter(
       (task) => task.status === TaskStatus.DONE,
     ).length;
@@ -1699,6 +1712,11 @@ taskRouter.post(
       });
       return;
     }
+    publishOrganizationEvent(organizationId, "MILESTONE_CREATED", {
+      projectId,
+      actorId: auth.userId,
+      data: { milestoneId: result.milestone.id },
+    });
     res.status(201).json({
       data: { milestone: shapeMilestone(result.milestone, true) },
     });
@@ -1953,6 +1971,11 @@ taskRouter.patch(
           enqueueWorkflowExecution(executionId),
         ),
       );
+      publishOrganizationEvent(organizationId, "MILESTONE_UPDATED", {
+        projectId,
+        actorId: auth.userId,
+        data: { milestoneId: result.milestone.id },
+      });
     }
     res.status(200).json({
       data: { milestone: shapeMilestone(result.milestone, true) },
@@ -2566,6 +2589,11 @@ taskRouter.patch(
           enqueueWorkflowExecution(executionId),
         ),
       );
+      publishOrganizationEvent(organizationId, "TASK_UPDATED", {
+        projectId,
+        taskId,
+        actorId: auth.userId,
+      });
     }
     res.status(200).json({
       data: {
@@ -2763,6 +2791,12 @@ taskRouter.post(
     if (result.kind === "created" && result.notificationDeliveryId) {
       await enqueueNotificationDelivery(result.notificationDeliveryId);
     }
+    publishOrganizationEvent(organizationId, "TASK_CREATED", {
+      projectId,
+      taskId: result.subtask.id,
+      actorId: auth.userId,
+      data: { parentTaskId: taskId },
+    });
     res.status(201).json({ data: { subtask: result.subtask } });
   },
 );
@@ -3246,6 +3280,12 @@ taskRouter.post(
           enqueueNotificationDelivery(deliveryId),
         ),
       );
+      publishOrganizationEvent(organizationId, "TASK_COMMENT_ADDED", {
+        projectId,
+        taskId,
+        actorId: auth.userId,
+        data: { commentId: result.comment.id },
+      });
     }
     res.status(201).json({
       data: {
@@ -3747,6 +3787,12 @@ taskRouter.post(
         });
         return created;
       });
+      publishOrganizationEvent(organizationId, "ATTACHMENT_ADDED", {
+        projectId,
+        taskId,
+        actorId: auth.userId,
+        data: { attachmentId: attachment.id },
+      });
       res.status(201).json({
         data: { attachment: shapeAttachment(attachment, true) },
       });
@@ -3887,6 +3933,12 @@ taskRouter.delete(
           details: { attachmentDeleted: attachmentId },
         },
       });
+    });
+    publishOrganizationEvent(organizationId, "ATTACHMENT_DELETED", {
+      projectId,
+      taskId,
+      actorId: auth.userId,
+      data: { attachmentId },
     });
     res.status(200).json({ data: { deleted: true, id: attachmentId } });
   },
@@ -4234,6 +4286,12 @@ taskRouter.post(
         enqueueWorkflowExecution(executionId),
       ),
     );
+    publishOrganizationEvent(organizationId, "TASK_CREATED", {
+      projectId,
+      taskId: task.task.id,
+      actorId: auth.userId,
+      data: { title: task.task.title },
+    });
     res.status(201).json({
       data: {
         task: { ...task.task, assignee: task.task.assignee?.user ?? null },
@@ -4372,6 +4430,12 @@ taskRouter.patch(
           enqueueWorkflowExecution(executionId),
         ),
       );
+      publishOrganizationEvent(organizationId, "TASK_STATUS_CHANGED", {
+        projectId,
+        taskId,
+        actorId: auth.userId,
+        data: { status },
+      });
     }
 
     if (result.kind === "not-found") {

@@ -14,6 +14,7 @@ import { enqueueNotificationDelivery } from "../../src/notifications/notificatio
 import { processNotificationDelivery } from "../../src/notifications/notification-processor.js";
 import { enqueueWorkflowExecution } from "../../src/workflows/workflow-queue.js";
 import { processWorkflowExecution } from "../../src/workflows/workflow-processor.js";
+import { publishOrganizationEvent } from "../../src/realtime/realtime-bus.js";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl)
@@ -2347,6 +2348,64 @@ describe("authentication and organization authorization", () => {
         .get(`/api/v1/organizations/${orgB.id}/workflows`)
         .set("authorization", `Bearer ${accessToken}`);
       expect(crossTenantWorkflows.status).toBe(404);
+
+      const realtimeTicketResponse = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/realtime-tickets`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(realtimeTicketResponse.status).toBe(201);
+      const realtimeTicket = realtimeTicketResponse.body.data.ticket as string;
+
+      const realtimeServer = app.listen(0);
+      try {
+        const realtimePort = (realtimeServer.address() as { port: number })
+          .port;
+        const controller = new AbortController();
+        const eventsUrl = `http://127.0.0.1:${realtimePort}/api/v1/organizations/${orgA.id}/events?ticket=${encodeURIComponent(realtimeTicket)}`;
+        const eventsResponse = await fetch(eventsUrl, {
+          signal: controller.signal,
+        });
+        expect(eventsResponse.status).toBe(200);
+        expect(eventsResponse.headers.get("content-type")).toContain(
+          "text/event-stream",
+        );
+        const reader = eventsResponse.body!.getReader();
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        publishOrganizationEvent(orgA.id, "TASK_UPDATED", {
+          projectId,
+          taskId,
+          actorId: owner.id,
+          data: { source: "integration-test" },
+        });
+        let streamedText = "";
+        const deadline = Date.now() + 3000;
+        while (
+          !streamedText.includes("integration-test") &&
+          Date.now() < deadline
+        ) {
+          try {
+            const chunk = await Promise.race([
+              reader.read(),
+              new Promise<never>((_resolve, reject) =>
+                setTimeout(() => reject(new Error("read-timeout")), 500),
+              ),
+            ]);
+            if (chunk.done) break;
+            streamedText += new TextDecoder().decode(chunk.value);
+          } catch {
+            // Keep reading until the deadline; heartbeats are infrequent.
+          }
+        }
+        controller.abort();
+        expect(streamedText).toContain("event: TASK_UPDATED");
+        expect(streamedText).toContain("integration-test");
+
+        const reusedTicketResponse = await fetch(eventsUrl);
+        expect(reusedTicketResponse.status).toBe(401);
+      } finally {
+        await new Promise<void>((resolve) => {
+          realtimeServer.close(() => resolve());
+        });
+      }
 
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)

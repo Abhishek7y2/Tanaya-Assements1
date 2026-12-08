@@ -34,6 +34,8 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `GET /api/v1/organizations/:organizationId/notifications/unread-count` — unread notification count for the signed-in user.
 - `POST /api/v1/organizations/:organizationId/notifications/read-all` — mark all of the signed-in user’s notifications as read.
 - `PATCH /api/v1/organizations/:organizationId/notifications/:notificationId/read` — mark one of the signed-in user’s notifications read/unread.
+- `POST /api/v1/organizations/:organizationId/realtime-tickets` — mint a single-use 60-second SSE ticket for the signed-in organization member.
+- `GET /api/v1/organizations/:organizationId/events?ticket=...` — subscribe to the organization realtime stream via Server-Sent Events. Supports `Last-Event-ID` replay from the in-process buffer (last 100 events per organization).
 - `GET /api/v1/organizations/:organizationId/workflows` — list workflow rules (owner/project manager/auditor).
 - `POST /api/v1/organizations/:organizationId/workflows` — create a workflow rule with conditions and validated notify/assign/set-priority/set-status actions (owner/project manager).
 - `PATCH /api/v1/organizations/:organizationId/workflows/:workflowId` — edit a rule with `expectedVersion`; stale edits return `409 VERSION_CONFLICT`.
