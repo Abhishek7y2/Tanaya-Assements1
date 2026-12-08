@@ -62,3 +62,21 @@ cross a destructive migration, restore the pre-deploy backup instead.
 
 - Local Docker stack: built and running (verified 2026-12-08).
 - Hosted HTTPS deployment: pending server/domain credentials from the owner.
+
+## Operations checklist (hosted run)
+
+- Secrets live only in the server's environment (for example a `.env` file
+  with `chmod 600`, or the host's secret manager) — never in git. Compose
+  defaults are placeholders and must be overridden.
+- A versioned reverse-proxy example is at `infra/deploy/nginx.conf.example`
+  (HTTPS termination; SSE buffering disabled for the API). Validate with
+  `nginx -t` after installing certificates.
+- Schedule backups with `infra/deploy/backup.sh` (daily cron example in the
+  script header; 14-day retention by default). Test a restore at least once
+  per release (`docs/RUNBOOK.md`).
+- Logs are structured JSON lines (`docker compose logs -f`); alert on
+  readiness: `GET /api/v1/health/ready` and analytics `/health/ready`.
+- Database/cache ports bind to `127.0.0.1` in Compose; keep them off the
+  public network and reach them only through the proxy/host.
+- Rollback: redeploy the previous images (`git revert` + rebuild) or restore
+  the pre-deploy backup for data-affecting changes (see Rollback above).
