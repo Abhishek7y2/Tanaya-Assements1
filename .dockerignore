@@ -1,0 +1,9 @@
+.git
+node_modules
+**/node_modules
+**/.next
+services/api/storage
+apps/web/test-results
+apps/web/playwright-report
+coverage
+*.log

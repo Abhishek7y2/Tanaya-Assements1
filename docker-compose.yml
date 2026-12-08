@@ -1,17 +1,40 @@
+x-api-environment: &api-environment
+  DATABASE_URL: postgresql://${POSTGRES_USER:-worksphere}:${POSTGRES_PASSWORD:-worksphere_local_only}@postgres:5432/${POSTGRES_DB:-worksphere}?schema=public
+  REDIS_URL: redis://redis:6379
+  AUTH_ACCESS_TOKEN_SECRET: ${AUTH_ACCESS_TOKEN_SECRET:-local-dev-token-secret-change-me-32chars}
+  WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:3001}
+  ANALYTICS_SERVICE_URL: http://analytics:8000
+  ANALYTICS_SERVICE_SECRET: ${ANALYTICS_SERVICE_SECRET:-local-analytics-secret-change-me}
+  WEBHOOK_SIGNING_SECRET: ${WEBHOOK_SIGNING_SECRET:-local-webhook-secret-change-me}
+  ATTACHMENT_STORAGE_DRIVER: ${ATTACHMENT_STORAGE_DRIVER:-local}
+  ATTACHMENT_STORAGE_ROOT: /data/storage
+  ATTACHMENT_S3_ENDPOINT: http://minio:9000
+  ATTACHMENT_S3_REGION: us-east-1
+  ATTACHMENT_S3_BUCKET: ${ATTACHMENT_S3_BUCKET:-worksphere-attachments}
+  ATTACHMENT_S3_ACCESS_KEY_ID: ${MINIO_ROOT_USER:-worksphere}
+  ATTACHMENT_S3_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD:-worksphere_local_secret}
+  MAIL_HOST: mailpit
+  MAIL_PORT: "1025"
+  MAIL_FROM: ${MAIL_FROM:-WorkSphere <no-reply@worksphere.local>}
+
 services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_USER: worksphere
+      POSTGRES_USER: ${POSTGRES_USER:-worksphere}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-worksphere_local_only}
-      POSTGRES_DB: worksphere
+      POSTGRES_DB: ${POSTGRES_DB:-worksphere}
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
       - worksphere-postgres:/var/lib/postgresql/data
       - ./infra/docker/init-test-db.sql:/docker-entrypoint-initdb.d/10-create-test-db.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U worksphere -d worksphere"]
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U ${POSTGRES_USER:-worksphere} -d ${POSTGRES_DB:-worksphere}",
+        ]
       interval: 5s
       timeout: 3s
       retries: 10
@@ -32,7 +55,8 @@ services:
     restart: unless-stopped
 
   minio:
-    image: minio/minio:latest
+    image: quay.io/minio/minio:latest
+    profiles: ["s3"]
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-worksphere}
@@ -56,7 +80,123 @@ services:
       - "127.0.0.1:8025:8025"
     restart: unless-stopped
 
+  analytics:
+    build:
+      context: .
+      dockerfile: services/analytics/Dockerfile
+    image: worksphere-analytics:local
+    environment:
+      ANALYTICS_SERVICE_SECRET: ${ANALYTICS_SERVICE_SECRET:-local-analytics-secret-change-me}
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/live')",
+        ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  api:
+    build:
+      context: .
+      dockerfile: services/api/Dockerfile
+    image: worksphere-api:local
+    environment: *api-environment
+    ports:
+      - "127.0.0.1:4000:4000"
+    volumes:
+      - worksphere-storage:/data/storage
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      analytics:
+        condition: service_healthy
+    restart: unless-stopped
+
+  notification-worker:
+    image: worksphere-api:local
+    command: ["node", "services/api/dist/workers/notification-worker.js"]
+    environment: *api-environment
+    volumes:
+      - worksphere-storage:/data/storage
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  workflow-worker:
+    image: worksphere-api:local
+    command: ["node", "services/api/dist/workers/workflow-worker.js"]
+    environment: *api-environment
+    volumes:
+      - worksphere-storage:/data/storage
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  webhook-worker:
+    image: worksphere-api:local
+    command: ["node", "services/api/dist/workers/webhook-worker.js"]
+    environment: *api-environment
+    volumes:
+      - worksphere-storage:/data/storage
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  export-worker:
+    image: worksphere-api:local
+    command: ["node", "services/api/dist/workers/export-worker.js"]
+    environment: *api-environment
+    volumes:
+      - worksphere-storage:/data/storage
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:4000/api/v1}
+    image: worksphere-web:local
+    ports:
+      - "127.0.0.1:3001:3001"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   worksphere-postgres:
   worksphere-redis:
   worksphere-minio:
+  worksphere-storage:

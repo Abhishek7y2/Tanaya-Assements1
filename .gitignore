@@ -1,5 +1,7 @@
 node_modules/
 services/api/storage/
+apps/web/test-results/
+apps/web/playwright-report/
 .next/
 out/
 dist/
