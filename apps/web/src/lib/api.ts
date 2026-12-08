@@ -200,6 +200,23 @@ export interface WebhookDeliveryRecord {
   endpoint: { id: string; name: string; url: string; enabled: boolean };
 }
 
+export interface ExportJobRecord {
+  id: string;
+  type: string;
+  format: string;
+  status: string;
+  filters: unknown;
+  fileName: string | null;
+  contentType: string | null;
+  sizeBytes: number | null;
+  error: string | null;
+  expiresAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  requestedBy: { id: string; name: string; email: string };
+}
+
 export interface DashboardData {
   organization: { id: string; name: string };
   summary: {
@@ -842,6 +859,65 @@ export const api = {
     return request<{ delivery: WebhookDeliveryRecord }>(
       `/organizations/${organizationId}/webhook-deliveries/${deliveryId}/retry`,
       { token, method: "POST" },
+    );
+  },
+  exports(token: string, organizationId: string) {
+    return request<{ exports: ExportJobRecord[] }>(
+      `/organizations/${organizationId}/exports`,
+      { token },
+    );
+  },
+  createExport(
+    token: string,
+    organizationId: string,
+    data: {
+      type: string;
+      format: string;
+      filters: Record<string, string>;
+    },
+  ) {
+    return request<{ exportJob: ExportJobRecord }>(
+      `/organizations/${organizationId}/exports`,
+      { token, method: "POST", body: data },
+    );
+  },
+  async downloadExport(
+    token: string,
+    organizationId: string,
+    exportId: string,
+  ): Promise<Blob> {
+    let response: Response;
+    try {
+      response = await fetch(
+        `${API_BASE_URL}/organizations/${organizationId}/exports/${exportId}/download`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
+          credentials: "include",
+          cache: "no-store",
+        },
+      );
+    } catch {
+      throw new ApiError(
+        "WorkSphere API is unavailable. Check that the API service is running.",
+        0,
+      );
+    }
+    if (!response.ok) {
+      const payload = (await response.json().catch(() => ({}))) as ApiEnvelope<
+        Record<string, never>
+      >;
+      throw new ApiError(
+        payload.error?.message ?? "The export could not be downloaded.",
+        response.status,
+        payload.error?.code,
+      );
+    }
+    return response.blob();
+  },
+  deleteExport(token: string, organizationId: string, exportId: string) {
+    return request<{ deleted: boolean; id: string }>(
+      `/organizations/${organizationId}/exports/${exportId}`,
+      { token, method: "DELETE" },
     );
   },
   analytics(token: string, organizationId: string, rangeDays = 30) {

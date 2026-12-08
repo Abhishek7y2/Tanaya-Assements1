@@ -43,6 +43,11 @@ Node.js/Express API. This service owns core business commands, server-side autho
 - `POST /api/v1/organizations/:organizationId/webhooks/:webhookId/test` — queue a `WEBHOOK_TEST` delivery.
 - `GET /api/v1/organizations/:organizationId/webhook-deliveries` — list recent webhook deliveries.
 - `POST /api/v1/organizations/:organizationId/webhook-deliveries/:deliveryId/retry` — reset and queue a failed/dead/pending webhook delivery.
+- `POST /api/v1/organizations/:organizationId/exports` — queue a scoped TASKS or ACTIVITY export as CSV/JSON with optional project/status/assignee/date filters.
+- `GET /api/v1/organizations/:organizationId/exports` — list export jobs (administrators/auditors see all organization jobs; team members see their own).
+- `GET /api/v1/organizations/:organizationId/exports/:exportId` — read one export job.
+- `GET /api/v1/organizations/:organizationId/exports/:exportId/download` — download a completed export file.
+- `DELETE /api/v1/organizations/:organizationId/exports/:exportId` — delete an export job and its stored file.
 - `GET /api/v1/organizations/:organizationId/workflows` — list workflow rules (owner/project manager/auditor).
 - `POST /api/v1/organizations/:organizationId/workflows` — create a workflow rule with conditions and validated notify/assign/set-priority/set-status actions (owner/project manager).
 - `PATCH /api/v1/organizations/:organizationId/workflows/:workflowId` — edit a rule with `expectedVersion`; stale edits return `409 VERSION_CONFLICT`.
@@ -118,6 +123,7 @@ npm run dev --workspace @worksphere/api
 npm run worker:notifications --workspace @worksphere/api
 npm run worker:workflows --workspace @worksphere/api
 npm run worker:webhooks --workspace @worksphere/api
+npm run worker:exports --workspace @worksphere/api
 npm run build --workspace @worksphere/api
 npm test --workspace @worksphere/api
 ```

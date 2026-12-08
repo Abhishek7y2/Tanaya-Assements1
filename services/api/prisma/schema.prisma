@@ -97,6 +97,23 @@ enum NotificationType {
   WORKFLOW_NOTIFICATION
 }
 
+enum ExportJobType {
+  TASKS
+  ACTIVITY
+}
+
+enum ExportFormat {
+  CSV
+  JSON
+}
+
+enum ExportJobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
 enum WebhookDeliveryStatus {
   PENDING
   PROCESSING
@@ -152,6 +169,7 @@ model User {
   auditLogs          AuditLog[]
   createdWorkflows   WorkflowRule[]
   createdWebhooks    WebhookEndpoint[]
+  requestedExports   ExportJob[]
 
   @@index([createdAt])
 }
@@ -181,6 +199,7 @@ model Organization {
   workflowRules          WorkflowRule[]
   workflowExecutions     WorkflowExecution[]
   webhookEndpoints       WebhookEndpoint[]
+  exportJobs             ExportJob[]
   webhookDeliveries      WebhookDelivery[]
 
   @@index([status, createdAt])
@@ -641,4 +660,30 @@ model WebhookDelivery {
   @@unique([organizationId, idempotencyKey])
   @@index([organizationId, status, createdAt])
   @@index([organizationId, endpointId, createdAt])
+}
+
+model ExportJob {
+  id             String          @id @default(cuid())
+  organizationId String
+  requestedById  String
+  type           ExportJobType
+  format         ExportFormat
+  status         ExportJobStatus @default(PENDING)
+  filters        Json
+  fileName       String?
+  objectKey      String?
+  contentType    String?
+  sizeBytes      Int?
+  error          String?
+  expiresAt      DateTime?
+  completedAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  requestedBy  User         @relation(fields: [requestedById], references: [id], onDelete: Restrict)
+
+  @@unique([id, organizationId])
+  @@index([organizationId, requestedById, createdAt])
+  @@index([organizationId, status, createdAt])
 }

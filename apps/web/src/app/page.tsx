@@ -19,6 +19,7 @@ import {
   type AuthUser,
   type BoardTask,
   type DashboardData,
+  type ExportJobRecord,
   type InvitationPreview,
   type Milestone,
   type MilestoneInput,
@@ -62,7 +63,8 @@ type WorkspaceView =
   | "analytics"
   | "notifications"
   | "automations"
-  | "integrations";
+  | "integrations"
+  | "reports";
 type TaskUpdateTarget = Pick<RecentTask, "id" | "version" | "project">;
 type TaskDetailTarget = Pick<RecentTask, "id" | "project">;
 type DueDateUpdateTarget = Pick<BoardTask, "id" | "project" | "version">;
@@ -631,6 +633,7 @@ function Dashboard({
   onOpenNotifications,
   onOpenAutomations,
   onOpenIntegrations,
+  onOpenReports,
   onSelectBoardProject,
   onBulkUpdateTasks,
   onUpdateTaskDueDate,
@@ -689,6 +692,10 @@ function Dashboard({
   onDeleteWebhook,
   onTestWebhook,
   onRetryWebhookDelivery,
+  onLoadExports,
+  onCreateExport,
+  onDownloadExport,
+  onDeleteExport,
   onCreateProject,
   onUpdateTask,
 }: {
@@ -722,6 +729,7 @@ function Dashboard({
   onOpenNotifications: () => Promise<void>;
   onOpenAutomations: () => Promise<void>;
   onOpenIntegrations: () => Promise<void>;
+  onOpenReports: () => Promise<void>;
   onSelectBoardProject: (projectId: string) => Promise<void>;
   onBulkUpdateTasks: (
     tasks: { id: string; expectedVersion: number }[],
@@ -889,6 +897,14 @@ function Dashboard({
   onDeleteWebhook: (webhook: WebhookEndpointRecord) => Promise<void>;
   onTestWebhook: (webhookId: string) => Promise<void>;
   onRetryWebhookDelivery: (deliveryId: string) => Promise<void>;
+  onLoadExports: () => Promise<ExportJobRecord[]>;
+  onCreateExport: (data: {
+    type: string;
+    format: string;
+    filters: Record<string, string>;
+  }) => Promise<void>;
+  onDownloadExport: (exportId: string) => Promise<Blob>;
+  onDeleteExport: (exportJob: ExportJobRecord) => Promise<void>;
   onCreateProject: (data: {
     name: string;
     description?: string;
@@ -1119,6 +1135,21 @@ function Dashboard({
   const [webhookActionId, setWebhookActionId] = useState("");
   const [lastWebhookSecret, setLastWebhookSecret] = useState("");
   const [webhookSecretCopied, setWebhookSecretCopied] = useState(false);
+  const [exportJobs, setExportJobs] = useState<ExportJobRecord[]>([]);
+  const [exportsLoading, setExportsLoading] = useState(false);
+  const [exportsError, setExportsError] = useState("");
+  const [exportsRetry, setExportsRetry] = useState(0);
+  const [exportNotice, setExportNotice] = useState("");
+  const [exportError, setExportError] = useState("");
+  const [showExportForm, setShowExportForm] = useState(false);
+  const [exportType, setExportType] = useState("TASKS");
+  const [exportFormat, setExportFormat] = useState("CSV");
+  const [exportProjectId, setExportProjectId] = useState("");
+  const [exportStatus, setExportStatus] = useState("");
+  const [exportDateFrom, setExportDateFrom] = useState("");
+  const [exportDateTo, setExportDateTo] = useState("");
+  const [exportSubmitting, setExportSubmitting] = useState(false);
+  const [exportActionId, setExportActionId] = useState("");
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationsError, setNotificationsError] = useState("");
@@ -1771,6 +1802,51 @@ function Dashboard({
       current = false;
     };
   }, [integrationsRetry, onLoadIntegrations, realtimeVersion, view]);
+
+  useEffect(() => {
+    if (view !== "reports") {
+      setExportJobs([]);
+      setExportsError("");
+      return;
+    }
+    let current = true;
+    setExportJobs([]);
+    setExportsError("");
+    setExportNotice("");
+    setExportsLoading(true);
+    onLoadExports()
+      .then((jobs) => {
+        if (current) setExportJobs(jobs);
+      })
+      .catch((cause: unknown) => {
+        if (current) {
+          setExportJobs([]);
+          setExportsError(
+            cause instanceof Error
+              ? cause.message
+              : "Exports could not be loaded.",
+          );
+        }
+      })
+      .finally(() => {
+        if (current) setExportsLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [exportsRetry, onLoadExports, realtimeVersion, view]);
+
+  useEffect(() => {
+    if (view !== "reports") return;
+    const hasPending = exportJobs.some(
+      (job) => job.status === "PENDING" || job.status === "PROCESSING",
+    );
+    if (!hasPending) return;
+    const timer = window.setInterval(() => {
+      void reloadExports().catch(() => undefined);
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [exportJobs, view]);
 
   useEffect(() => {
     setTaskDetailNotice("");
@@ -2829,6 +2905,90 @@ function Dashboard({
     }
   }
 
+  async function reloadExports() {
+    const jobs = await onLoadExports();
+    setExportJobs(jobs);
+    return jobs;
+  }
+
+  function resetExportForm() {
+    setExportType("TASKS");
+    setExportFormat("CSV");
+    setExportProjectId("");
+    setExportStatus("");
+    setExportDateFrom("");
+    setExportDateTo("");
+    setExportError("");
+  }
+
+  async function submitExport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setExportSubmitting(true);
+    setExportError("");
+    const filters: Record<string, string> = {};
+    if (exportProjectId) filters.projectId = exportProjectId;
+    if (exportType === "TASKS" && exportStatus) filters.status = exportStatus;
+    if (exportDateFrom) filters.dateFrom = exportDateFrom;
+    if (exportDateTo) filters.dateTo = exportDateTo;
+    try {
+      await onCreateExport({
+        type: exportType,
+        format: exportFormat,
+        filters,
+      });
+      await reloadExports();
+      resetExportForm();
+      setShowExportForm(false);
+      setExportNotice("Export queued. It will appear here when ready.");
+    } catch (cause) {
+      setExportError(
+        cause instanceof Error ? cause.message : "Export could not be created.",
+      );
+    } finally {
+      setExportSubmitting(false);
+    }
+  }
+
+  async function downloadSelectedExport(job: ExportJobRecord) {
+    setExportActionId(job.id);
+    setExportError("");
+    try {
+      const blob = await onDownloadExport(job.id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = job.fileName ?? `export-${job.id}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (cause) {
+      setExportError(
+        cause instanceof Error
+          ? cause.message
+          : "Export could not be downloaded.",
+      );
+    } finally {
+      setExportActionId("");
+    }
+  }
+
+  async function deleteSelectedExport(job: ExportJobRecord) {
+    if (!window.confirm("Delete this export job and file?")) return;
+    setExportActionId(job.id);
+    setExportError("");
+    try {
+      await onDeleteExport(job);
+      await reloadExports();
+    } catch (cause) {
+      setExportError(
+        cause instanceof Error ? cause.message : "Export could not be deleted.",
+      );
+    } finally {
+      setExportActionId("");
+    }
+  }
+
   async function reloadMilestones() {
     if (!boardProjectId) return;
     const response = await onLoadMilestones(boardProjectId);
@@ -3689,6 +3849,12 @@ function Dashboard({
             >
               <span className="nav-icon">↗</span>Integrations
             </NavButton>
+            <NavButton
+              active={view === "reports"}
+              onClick={() => void onOpenReports()}
+            >
+              <span className="nav-icon">↧</span>Reports
+            </NavButton>
           </div>
         </nav>
 
@@ -3775,33 +3941,37 @@ function Dashboard({
                 <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
                 {view === "projects"
                   ? "PORTFOLIO"
-                  : view === "integrations"
-                    ? "INTEGRATIONS"
-                    : view === "automations"
-                      ? "AUTOMATIONS"
-                      : view === "notifications"
-                        ? "INBOX"
-                        : view === "analytics"
-                          ? "INSIGHTS"
-                          : view === "teams"
-                            ? "TEAMS"
-                            : view === "members"
-                              ? "MEMBERSHIP"
-                              : view === "milestones"
-                                ? "MILESTONE TIMELINE"
-                                : view === "calendar"
-                                  ? "TASK CALENDAR"
-                                  : view === "board"
-                                    ? "TASK BOARD"
-                                    : view === "list"
-                                      ? "TASK LIST"
-                                      : view === "tasks"
-                                        ? "MY WORK"
-                                        : "OVERVIEW"}
+                  : view === "reports"
+                    ? "REPORTS"
+                    : view === "integrations"
+                      ? "INTEGRATIONS"
+                      : view === "automations"
+                        ? "AUTOMATIONS"
+                        : view === "notifications"
+                          ? "INBOX"
+                          : view === "analytics"
+                            ? "INSIGHTS"
+                            : view === "teams"
+                              ? "TEAMS"
+                              : view === "members"
+                                ? "MEMBERSHIP"
+                                : view === "milestones"
+                                  ? "MILESTONE TIMELINE"
+                                  : view === "calendar"
+                                    ? "TASK CALENDAR"
+                                    : view === "board"
+                                      ? "TASK BOARD"
+                                      : view === "list"
+                                        ? "TASK LIST"
+                                        : view === "tasks"
+                                          ? "MY WORK"
+                                          : "OVERVIEW"}
               </div>
               <h1>
                 {view === "projects" ? (
                   "Project portfolio"
+                ) : view === "reports" ? (
+                  "Reports"
                 ) : view === "integrations" ? (
                   "Integrations"
                 ) : view === "automations" ? (
@@ -3833,29 +4003,31 @@ function Dashboard({
               <p className="welcome-copy">
                 {view === "projects"
                   ? "Manage project status, owners, timelines and delivery progress."
-                  : view === "integrations"
-                    ? "Outbound signed webhooks and delivery history."
-                    : view === "automations"
-                      ? "Rules that react to task, milestone, and project events."
-                      : view === "notifications"
-                        ? "Assignments, mentions, and task comments that need your attention."
-                        : view === "analytics"
-                          ? "Delivery health, workload, cycle time, and completed work trends."
-                          : view === "teams"
-                            ? "Group people into delivery teams with leads and membership."
-                            : view === "members"
-                              ? "Manage organization access, roles, member status, and invitations."
-                              : view === "milestones"
-                                ? "Track delivery milestones, owners, dates and linked task progress."
-                                : view === "calendar"
-                                  ? "See upcoming work and reschedule tasks on the calendar."
-                                  : view === "board"
-                                    ? "Plan and move project work through each stage."
-                                    : view === "list"
-                                      ? "Sort, filter, and update tasks across your project."
-                                      : view === "tasks"
-                                        ? "Your assigned work, due dates and current priorities."
-                                        : "Here&apos;s what&apos;s happening across your workspace today."}
+                  : view === "reports"
+                    ? "Download scoped task and activity exports as CSV or JSON."
+                    : view === "integrations"
+                      ? "Outbound signed webhooks and delivery history."
+                      : view === "automations"
+                        ? "Rules that react to task, milestone, and project events."
+                        : view === "notifications"
+                          ? "Assignments, mentions, and task comments that need your attention."
+                          : view === "analytics"
+                            ? "Delivery health, workload, cycle time, and completed work trends."
+                            : view === "teams"
+                              ? "Group people into delivery teams with leads and membership."
+                              : view === "members"
+                                ? "Manage organization access, roles, member status, and invitations."
+                                : view === "milestones"
+                                  ? "Track delivery milestones, owners, dates and linked task progress."
+                                  : view === "calendar"
+                                    ? "See upcoming work and reschedule tasks on the calendar."
+                                    : view === "board"
+                                      ? "Plan and move project work through each stage."
+                                      : view === "list"
+                                        ? "Sort, filter, and update tasks across your project."
+                                        : view === "tasks"
+                                          ? "Your assigned work, due dates and current priorities."
+                                          : "Here&apos;s what&apos;s happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -3869,6 +4041,19 @@ function Dashboard({
                     <span aria-hidden="true">＋</span> New project
                   </button>
                 )}
+              </div>
+            ) : view === "reports" ? (
+              <div className="welcome-actions">
+                <span className="panel-kicker">
+                  {exportJobs.length} exports
+                </span>
+                <button
+                  className="button button-primary"
+                  onClick={() => setShowExportForm(true)}
+                  type="button"
+                >
+                  <span aria-hidden="true">＋</span> New export
+                </button>
               </div>
             ) : view === "integrations" ? (
               <div className="welcome-actions">
@@ -4395,6 +4580,285 @@ function Dashboard({
                         : "No tasks yet"
                     }
                     detail="Create a task from one of your accessible projects to get started."
+                  />
+                )}
+              </section>
+
+              <footer className="page-footer">
+                <span>
+                  WorkSphere <i>·</i> Project work, in good company.
+                </span>
+                <span>
+                  Connected workspace <i>·</i> {dashboard.organization.name}
+                </span>
+              </footer>
+            </>
+          ) : view === "reports" ? (
+            <>
+              <section
+                className="stats-grid portfolio-stats"
+                aria-label="Export summary"
+              >
+                <PortfolioStat
+                  label="Export jobs"
+                  count={exportJobs.length}
+                  tone="violet"
+                />
+                <PortfolioStat
+                  label="Completed"
+                  count={
+                    exportJobs.filter((job) => job.status === "COMPLETED")
+                      .length
+                  }
+                  tone="green"
+                />
+                <PortfolioStat
+                  label="Processing"
+                  count={
+                    exportJobs.filter(
+                      (job) =>
+                        job.status === "PENDING" || job.status === "PROCESSING",
+                    ).length
+                  }
+                  tone="amber"
+                />
+                <PortfolioStat
+                  label="Failed"
+                  count={
+                    exportJobs.filter((job) => job.status === "FAILED").length
+                  }
+                  tone="blue"
+                />
+              </section>
+
+              {exportNotice && (
+                <p className="task-detail-notice" role="status">
+                  {exportNotice}
+                </p>
+              )}
+              {exportError && (
+                <p className="form-error" role="alert">
+                  {exportError}
+                </p>
+              )}
+
+              {showExportForm && (
+                <section className="panel portfolio-panel">
+                  <div className="panel-heading portfolio-heading">
+                    <div>
+                      <h2>New export</h2>
+                      <p>
+                        Exports are scoped to projects you can access and expire
+                        after 30 days.
+                      </p>
+                    </div>
+                  </div>
+                  <form className="task-form" onSubmit={submitExport}>
+                    <div className="form-row">
+                      <div>
+                        <label htmlFor="export-type">Export type</label>
+                        <select
+                          id="export-type"
+                          onChange={(event) =>
+                            setExportType(event.target.value)
+                          }
+                          value={exportType}
+                        >
+                          <option value="TASKS">Tasks</option>
+                          <option value="ACTIVITY">Activity</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="export-format">Format</label>
+                        <select
+                          id="export-format"
+                          onChange={(event) =>
+                            setExportFormat(event.target.value)
+                          }
+                          value={exportFormat}
+                        >
+                          <option value="CSV">CSV</option>
+                          <option value="JSON">JSON</option>
+                        </select>
+                      </div>
+                    </div>
+                    <div className="form-row">
+                      <div>
+                        <label htmlFor="export-project">Project</label>
+                        <select
+                          id="export-project"
+                          onChange={(event) =>
+                            setExportProjectId(event.target.value)
+                          }
+                          value={exportProjectId}
+                        >
+                          <option value="">All accessible projects</option>
+                          {projects.map((project) => (
+                            <option key={project.id} value={project.id}>
+                              {project.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label htmlFor="export-status">
+                          Task status{" "}
+                          <span className="optional-label">tasks only</span>
+                        </label>
+                        <select
+                          id="export-status"
+                          onChange={(event) =>
+                            setExportStatus(event.target.value)
+                          }
+                          value={exportStatus}
+                        >
+                          <option value="">Any status</option>
+                          {taskStatuses.map((status) => (
+                            <option key={status} value={status}>
+                              {statusLabel(status)}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="form-row">
+                      <div>
+                        <label htmlFor="export-date-from">
+                          From date{" "}
+                          <span className="optional-label">optional</span>
+                        </label>
+                        <input
+                          id="export-date-from"
+                          onChange={(event) =>
+                            setExportDateFrom(event.target.value)
+                          }
+                          type="date"
+                          value={exportDateFrom}
+                        />
+                      </div>
+                      <div>
+                        <label htmlFor="export-date-to">
+                          To date{" "}
+                          <span className="optional-label">optional</span>
+                        </label>
+                        <input
+                          id="export-date-to"
+                          onChange={(event) =>
+                            setExportDateTo(event.target.value)
+                          }
+                          type="date"
+                          value={exportDateTo}
+                        />
+                      </div>
+                    </div>
+                    <div className="modal-actions">
+                      <button
+                        className="button button-secondary"
+                        disabled={exportSubmitting}
+                        onClick={() => {
+                          setShowExportForm(false);
+                          resetExportForm();
+                        }}
+                        type="button"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        className="button button-primary"
+                        disabled={exportSubmitting}
+                        type="submit"
+                      >
+                        {exportSubmitting ? "Queuing…" : "Create export"}
+                      </button>
+                    </div>
+                  </form>
+                </section>
+              )}
+
+              <section className="panel portfolio-panel">
+                <div className="panel-heading portfolio-heading">
+                  <div>
+                    <h2>Export history</h2>
+                    <p>CSV and JSON downloads generated for this workspace.</p>
+                  </div>
+                  <span className="panel-kicker">{exportJobs.length} jobs</span>
+                </div>
+                {exportsLoading ? (
+                  <div className="task-detail-message" role="status">
+                    Loading exports…
+                  </div>
+                ) : exportsError ? (
+                  <div className="task-detail-message" role="alert">
+                    <p>{exportsError}</p>
+                    <button
+                      className="button button-secondary"
+                      onClick={() => setExportsRetry((retry) => retry + 1)}
+                      type="button"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : exportJobs.length ? (
+                  <ul className="project-members-list">
+                    {exportJobs.map((job) => (
+                      <li
+                        className="project-member-row workflow-row"
+                        key={job.id}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="task-comment-avatar"
+                        >
+                          ↧
+                        </span>
+                        <div className="project-member-main">
+                          <strong>
+                            {displayRole(job.type)} · {job.format}
+                          </strong>
+                          <small>
+                            {job.fileName ?? "Generating…"} ·{" "}
+                            {job.sizeBytes !== null
+                              ? formatFileSize(job.sizeBytes)
+                              : "—"}{" "}
+                            · requested by {job.requestedBy.name} ·{" "}
+                            {relativeTime(job.createdAt)}
+                            {job.error ? ` · ${job.error}` : ""}
+                          </small>
+                        </div>
+                        <span
+                          className={`status-badge ${statusTone(job.status)}`}
+                        >
+                          {displayRole(job.status)}
+                        </span>
+                        <div className="project-row-actions">
+                          {job.status === "COMPLETED" && (
+                            <button
+                              className="button button-secondary project-action-button"
+                              disabled={exportActionId === job.id}
+                              onClick={() => void downloadSelectedExport(job)}
+                              type="button"
+                            >
+                              {exportActionId === job.id
+                                ? "Downloading…"
+                                : "Download"}
+                            </button>
+                          )}
+                          <button
+                            className="button button-secondary project-action-button is-danger"
+                            disabled={exportActionId === job.id}
+                            onClick={() => void deleteSelectedExport(job)}
+                            type="button"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <EmptyState
+                    title="No exports yet"
+                    detail="Create a CSV or JSON export of tasks or activity."
                   />
                 )}
               </section>
@@ -10991,6 +11455,31 @@ export default function Home() {
     setView("integrations");
   }
 
+  const handleLoadExports = useCallback(async () => {
+    const response = await api.exports(token, organizationId);
+    return response.exports;
+  }, [organizationId, token]);
+
+  async function handleCreateExport(data: {
+    type: string;
+    format: string;
+    filters: Record<string, string>;
+  }) {
+    await api.createExport(token, organizationId, data);
+  }
+
+  async function handleDownloadExport(exportId: string) {
+    return api.downloadExport(token, organizationId, exportId);
+  }
+
+  async function handleDeleteExport(job: ExportJobRecord) {
+    await api.deleteExport(token, organizationId, job.id);
+  }
+
+  async function handleOpenReports() {
+    setView("reports");
+  }
+
   async function handleUpdateTask(task: TaskUpdateTarget, status: string) {
     try {
       await api.updateTaskStatus(
@@ -11167,6 +11656,7 @@ export default function Home() {
         onOpenNotifications={handleOpenNotifications}
         onOpenAutomations={handleOpenAutomations}
         onOpenIntegrations={handleOpenIntegrations}
+        onOpenReports={handleOpenReports}
         onSelectBoardProject={handleSelectBoardProject}
         onBulkUpdateTasks={handleBulkUpdateTasks}
         onUpdateTaskDueDate={handleUpdateTaskDueDate}
@@ -11223,6 +11713,10 @@ export default function Home() {
         onDeleteWebhook={handleDeleteWebhook}
         onTestWebhook={handleTestWebhook}
         onRetryWebhookDelivery={handleRetryWebhookDelivery}
+        onLoadExports={handleLoadExports}
+        onCreateExport={handleCreateExport}
+        onDownloadExport={handleDownloadExport}
+        onDeleteExport={handleDeleteExport}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}

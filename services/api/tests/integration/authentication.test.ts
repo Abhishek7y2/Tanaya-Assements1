@@ -17,6 +17,7 @@ import { enqueueWorkflowExecution } from "../../src/workflows/workflow-queue.js"
 import { processWorkflowExecution } from "../../src/workflows/workflow-processor.js";
 import { publishOrganizationEvent } from "../../src/realtime/realtime-bus.js";
 import { processWebhookDelivery } from "../../src/webhooks/webhook-processor.js";
+import { processExportJob } from "../../src/exports/export-processor.js";
 
 const testDatabaseUrl = process.env.TEST_DATABASE_URL;
 if (!testDatabaseUrl)
@@ -2566,6 +2567,94 @@ describe("authentication and organization authorization", () => {
         .set("authorization", `Bearer ${accessToken}`);
       expect(crossTenantWebhooks.status).toBe(404);
 
+      const memberTaskExportCreated = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/exports`)
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .send({ type: "TASKS", format: "CSV", filters: {} });
+      expect(memberTaskExportCreated.status).toBe(201);
+      const memberTaskExportId = memberTaskExportCreated.body.data.exportJob
+        .id as string;
+      expect(memberTaskExportCreated.body.data.exportJob).toMatchObject({
+        type: "TASKS",
+        format: "CSV",
+        status: "PENDING",
+      });
+
+      const pendingExportDownload = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/exports/${memberTaskExportId}/download`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(pendingExportDownload.status).toBe(409);
+      expect(pendingExportDownload.body.error.code).toBe("EXPORT_NOT_READY");
+
+      expect(await processExportJob(memberTaskExportId)).toBe("completed");
+      expect(await processExportJob(memberTaskExportId)).toBe(
+        "already-completed",
+      );
+
+      const downloadedTaskExport = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/exports/${memberTaskExportId}/download`,
+        )
+        .set("authorization", `Bearer ${memberAccessToken}`)
+        .buffer(true);
+      expect(downloadedTaskExport.status).toBe(200);
+      expect(downloadedTaskExport.headers["content-disposition"]).toContain(
+        "tasks-export-",
+      );
+      expect(downloadedTaskExport.text).toContain("Edited task title");
+
+      const ownerActivityExportCreated = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/exports`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ type: "ACTIVITY", format: "JSON", filters: {} });
+      expect(ownerActivityExportCreated.status).toBe(201);
+      const ownerActivityExportId = ownerActivityExportCreated.body.data
+        .exportJob.id as string;
+      expect(await processExportJob(ownerActivityExportId)).toBe("completed");
+
+      const downloadedActivityExport = await request(app)
+        .get(
+          `/api/v1/organizations/${orgA.id}/exports/${ownerActivityExportId}/download`,
+        )
+        .set("authorization", `Bearer ${accessToken}`)
+        .buffer(true);
+      expect(downloadedActivityExport.status).toBe(200);
+      const activityExportJson = JSON.parse(downloadedActivityExport.text) as {
+        type: string;
+        records: unknown[];
+      };
+      expect(activityExportJson.type).toBe("ACTIVITY");
+      expect(activityExportJson.records.length).toBeGreaterThan(0);
+
+      const memberExportsList = await request(app)
+        .get(`/api/v1/organizations/${orgA.id}/exports`)
+        .set("authorization", `Bearer ${memberAccessToken}`);
+      expect(memberExportsList.status).toBe(200);
+      expect(
+        memberExportsList.body.data.exports.map(
+          (job: { id: string }) => job.id,
+        ),
+      ).toContain(memberTaskExportId);
+      expect(
+        memberExportsList.body.data.exports.map(
+          (job: { id: string }) => job.id,
+        ),
+      ).not.toContain(ownerActivityExportId);
+
+      const invalidExportFormat = await request(app)
+        .post(`/api/v1/organizations/${orgA.id}/exports`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ type: "TASKS", format: "XML", filters: {} });
+      expect(invalidExportFormat.status).toBe(400);
+
+      const crossTenantExportCreate = await request(app)
+        .post(`/api/v1/organizations/${orgB.id}/exports`)
+        .set("authorization", `Bearer ${accessToken}`)
+        .send({ type: "TASKS", format: "CSV", filters: {} });
+      expect(crossTenantExportCreate.status).toBe(404);
+
       const memberProjectList = await request(app)
         .get(`/api/v1/organizations/${orgA.id}/projects`)
         .set("authorization", `Bearer ${memberAccessToken}`);
@@ -2676,6 +2765,9 @@ describe("authentication and organization authorization", () => {
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.webhookEndpoint.deleteMany({
+        where: { organizationId: { in: [orgA.id, orgB.id] } },
+      });
+      await prisma.exportJob.deleteMany({
         where: { organizationId: { in: [orgA.id, orgB.id] } },
       });
       await prisma.projectMembership.deleteMany({

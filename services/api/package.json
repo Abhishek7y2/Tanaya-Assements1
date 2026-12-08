@@ -8,6 +8,7 @@
     "worker:notifications": "tsx watch src/workers/notification-worker.ts",
     "worker:workflows": "tsx watch src/workers/workflow-worker.ts",
     "worker:webhooks": "tsx watch src/workers/webhook-worker.ts",
+    "worker:exports": "tsx watch src/workers/export-worker.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server.js",
     "lint": "eslint src",
