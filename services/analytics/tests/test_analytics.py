@@ -158,3 +158,40 @@ def test_process_ndjson_records(secret):
     assert data["received"] == 2
     assert data["processed"] == 1
     assert data["skipped"] == 1
+
+
+def test_process_csv_records(secret):
+    body = (
+        "taskId,action,status,createdAt,completedAt\n"
+        "t1,TASK_CREATED,TODO,2026-12-01T00:00:00Z,\n"
+        "t1,TASK_COMPLETED,DONE,2026-12-03T00:00:00Z,2026-12-03T00:00:00Z\n"
+        "t2,,TODO,2026-12-01T00:00:00Z,\n"
+    )
+    response = client.post(
+        "/process/task-activity",
+        content=body,
+        headers={**secret, "content-type": "text/csv"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["received"] == 3
+    assert data["processed"] == 2
+    assert data["skipped"] == 1
+    assert data["completedTasks"] == 1
+    assert data["byStatus"] == {"TODO": 1, "DONE": 1}
+    assert data["averageCycleDays"] == 0.0
+
+
+def test_process_csv_requires_expected_columns(secret):
+    response = client.post(
+        "/process/task-activity",
+        content="foo,bar\n1,2\n",
+        headers={**secret, "content-type": "text/csv"},
+    )
+
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["processed"] == 0
+    assert data["skipped"] == 1
+    assert "CSV header" in data["errors"][0]["message"]

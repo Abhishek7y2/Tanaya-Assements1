@@ -1,3 +1,5 @@
+import csv
+import io
 import json
 import os
 import statistics
@@ -309,13 +311,42 @@ async def process_task_activity(request: Request) -> dict[str, Any]:
             else:
                 parse_errors.append({"index": 0, "message": "Payload must be a record list."})
         except json.JSONDecodeError:
-            for index, line in enumerate(text.splitlines()):
-                if not line.strip():
-                    continue
-                try:
-                    records.append(json.loads(line))
-                except json.JSONDecodeError:
-                    parse_errors.append({"index": index, "message": "Invalid JSON line."})
+            first_line = next(
+                (line for line in text.splitlines() if line.strip()), ""
+            )
+            if "," in first_line and not first_line.lstrip().startswith(
+                ("{", "[")
+            ):
+                reader = csv.DictReader(io.StringIO(text))
+                headers = {
+                    name.strip() for name in (reader.fieldnames or []) if name
+                }
+                if (
+                    "action" in headers
+                    and bool(headers & {"taskId", "task_id", "id"})
+                    and bool(headers & {"createdAt", "created_at"})
+                ):
+                    records = list(reader)
+                else:
+                    parse_errors.append(
+                        {
+                            "index": 0,
+                            "message": (
+                                "CSV header must include taskId, action, "
+                                "and createdAt columns."
+                            ),
+                        }
+                    )
+            else:
+                for index, line in enumerate(text.splitlines()):
+                    if not line.strip():
+                        continue
+                    try:
+                        records.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        parse_errors.append(
+                            {"index": index, "message": "Invalid JSON line."}
+                        )
 
     result = process_activity_records(records)
     result["skipped"] += len(parse_errors)

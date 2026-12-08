@@ -1,0 +1,3 @@
+{"taskId":"t-2001","action":"TASK_CREATED","status":"TODO","createdAt":"2026-12-01T09:00:00Z"}
+{"taskId":"t-2001","action":"TASK_COMPLETED","status":"DONE","createdAt":"2026-12-03T09:00:00Z","completedAt":"2026-12-03T09:00:00Z"}
+{"taskId":"t-2002","action":"TASK_CREATED","status":"TODO","createdAt":"2026-12-02T09:00:00Z"}
