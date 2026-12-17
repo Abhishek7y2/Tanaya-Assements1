@@ -255,7 +255,29 @@ function activityText(item: ActivityItem): string {
 function BrandMark() {
   return (
     <span aria-hidden="true" className="brand-mark">
-      W
+      <svg
+        fill="none"
+        height="22"
+        viewBox="0 0 32 32"
+        width="22"
+        xmlns="http://www.w3.org/2000/svg"
+      >
+        <circle
+          cx="16"
+          cy="16"
+          r="12.5"
+          stroke="rgba(255,255,255,0.35)"
+          strokeWidth="1.8"
+        />
+        <path
+          d="M8.5 11.5L12.2 21.5L16 13.5L19.8 21.5L23.5 11.5"
+          stroke="#FFFFFF"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2.5"
+        />
+        <circle cx="24.5" cy="7.5" fill="#38BDF8" r="2.2" />
+      </svg>
     </span>
   );
 }
@@ -327,6 +349,7 @@ function Dashboard({
   onGoOverview,
   onSelectOrganization,
   onLogout,
+  onUpdateProfile,
   onCreateTask,
   onLoadProjectMembers,
   onLoadTaskDetails,
@@ -434,6 +457,7 @@ function Dashboard({
   onGoOverview: () => void;
   onSelectOrganization: (organizationId: string) => void;
   onLogout: () => void;
+  onUpdateProfile: (name: string) => Promise<void>;
   onCreateTask: (projectId: string, task: CreateTaskInput) => Promise<void>;
   onLoadProjectMembers: (projectId: string) => Promise<ProjectTaskMember[]>;
   onLoadTaskDetails: (task: TaskDetailTarget) => Promise<TaskDetail>;
@@ -611,6 +635,12 @@ function Dashboard({
   const [query, setQuery] = useState("");
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   const [showTaskForm, setShowTaskForm] = useState(false);
+  const [profileDrawerOpen, setProfileDrawerOpen] = useState(false);
+  const [profileTab, setProfileTab] = useState<"details" | "edit">("details");
+  const [profileNameInput, setProfileNameInput] = useState(user.name);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const [profileSuccess, setProfileSuccess] = useState("");
   const [taskDetailTarget, setTaskDetailTarget] =
     useState<TaskDetailTarget | null>(null);
   const [taskDetail, setTaskDetail] = useState<TaskDetail | null>(null);
@@ -1878,8 +1908,23 @@ function Dashboard({
   const inProgressStop = completedStop + (inProgressCount / total) * 100;
   const todoStop = inProgressStop + (todoCount / total) * 100;
   const chartStyle = {
-    background: `conic-gradient(#5b59e8 0% ${completedStop}%, #49b89a ${completedStop}% ${inProgressStop}%, #f0ad4e ${inProgressStop}% ${todoStop}%, #d9deea ${todoStop}% 100%)`,
+    background: `conic-gradient(#10b981 0% ${completedStop}%, #1769ff ${completedStop}% ${inProgressStop}%, #f59e0b ${inProgressStop}% ${todoStop}%, #8b5cf6 ${todoStop}% 100%)`,
   };
+
+  const nowDate = new Date();
+  const miniCalYear = nowDate.getFullYear();
+  const miniCalMonth = nowDate.getMonth();
+  const miniCalToday = nowDate.getDate();
+  const miniCalMonthLabel = nowDate.toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+  });
+  const firstDayOffset = new Date(miniCalYear, miniCalMonth, 1).getDay();
+  const daysInMiniMonth = new Date(miniCalYear, miniCalMonth + 1, 0).getDate();
+  const miniCalCells = [
+    ...Array.from({ length: firstDayOffset }, () => null),
+    ...Array.from({ length: daysInMiniMonth }, (_, i) => i + 1),
+  ];
 
   async function submitTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -3520,7 +3565,15 @@ function Dashboard({
   return (
     <div className="app-shell">
       <aside className="sidebar" aria-label="Main navigation">
-        <a className="brand" href="#overview" aria-label="WorkSphere home">
+        <a
+          aria-label="WorkSphere home"
+          className="brand"
+          href="/"
+          onClick={(event) => {
+            event.preventDefault();
+            onGoOverview();
+          }}
+        >
           <BrandMark />
           <span className="brand-name">
             WorkSphere<small>WORKSPACE OS</small>
@@ -3682,19 +3735,32 @@ function Dashboard({
         <div className="sidebar-bottom">
           <div className="assistant-card">
             <strong>
-              <span>✦</span> WorkSphere AI
+              <span>✦</span> WorkSphere Insights
             </strong>
             <p>
-              Get a quick summary of your team&apos;s progress and priorities.
+              {role === "TEAM_MEMBER"
+                ? "Track your assigned tasks, deadlines, and daily progress."
+                : "View delivery health, cycle time, and team workload metrics."}
             </p>
-            <button disabled type="button">
-              Explore assistant
+            <button
+              onClick={() =>
+                void (role === "TEAM_MEMBER" ? onOpenTasks() : onOpenAnalytics())
+              }
+              type="button"
+            >
+              {role === "TEAM_MEMBER" ? "Open My Work →" : "Explore insights →"}
             </button>
           </div>
           <button
             className="profile"
-            onClick={onLogout}
-            title="Sign out"
+            onClick={() => {
+              setProfileNameInput(user.name);
+              setProfileError("");
+              setProfileSuccess("");
+              setProfileTab("details");
+              setProfileDrawerOpen(true);
+            }}
+            title="Open profile"
             type="button"
           >
             <span className="avatar avatar-user">{initials(user.name)}</span>
@@ -3703,7 +3769,7 @@ function Dashboard({
               <small>{displayRole(role)}</small>
             </span>
             <span className="profile-menu" aria-hidden="true">
-              ↪
+              ⋮
             </span>
           </button>
         </div>
@@ -3721,15 +3787,31 @@ function Dashboard({
                   ? "Audit log"
                   : view === "projects"
                     ? "Projects"
-                    : view === "calendar"
-                      ? "Task calendar"
-                      : view === "board"
-                        ? "Task board"
-                        : view === "list"
-                          ? "Tasks"
-                          : view === "tasks"
-                            ? "My tasks"
-                            : "Overview"}
+                    : view === "milestones"
+                      ? "Milestones"
+                      : view === "teams"
+                        ? "Teams"
+                        : view === "members"
+                          ? "Members"
+                          : view === "notifications"
+                            ? "Inbox"
+                            : view === "automations"
+                              ? "Automations"
+                              : view === "analytics"
+                                ? "Analytics"
+                                : view === "integrations"
+                                  ? "Integrations"
+                                  : view === "reports"
+                                    ? "Reports"
+                                    : view === "calendar"
+                                      ? "Task calendar"
+                                      : view === "board"
+                                        ? "Task board"
+                                        : view === "list"
+                                          ? "Tasks"
+                                          : view === "tasks"
+                                            ? "My work"
+                                            : "Overview"}
             </strong>
           </div>
           <div className="topbar-actions">
@@ -3742,11 +3824,32 @@ function Dashboard({
                 value={query}
               />
             </label>
+            <button
+              aria-label="Open notifications"
+              className="topbar-bell-btn"
+              onClick={() => void onOpenNotifications()}
+              title="Notifications"
+              type="button"
+            >
+              <span aria-hidden="true">🔔</span>
+              {unreadNotificationCount > 0 && (
+                <span className="topbar-bell-badge">
+                  {unreadNotificationCount}
+                </span>
+              )}
+            </button>
             <span className="role-label">{displayRole(role)}</span>
             <button
-              aria-label="Sign out"
+              aria-label="Open profile"
               className="top-avatar"
-              onClick={onLogout}
+              onClick={() => {
+                setProfileNameInput(user.name);
+                setProfileError("");
+                setProfileSuccess("");
+                setProfileTab("details");
+                setProfileDrawerOpen(true);
+              }}
+              title={`${user.name} · View profile`}
               type="button"
             >
               {initials(user.name)}
@@ -3760,42 +3863,105 @@ function Dashboard({
               Refreshing workspace data…
             </div>
           )}
-          <div className="welcome-row">
-            <div>
-              <div className="date-chip">
-                <span aria-hidden="true">✦</span> {today.toUpperCase()}{" "}
-                {view === "settings"
-                  ? "SETTINGS"
-                  : view === "audit"
-                    ? "AUDIT LOG"
-                    : view === "projects"
-                      ? "PORTFOLIO"
-                      : view === "reports"
-                        ? "REPORTS"
-                        : view === "integrations"
-                          ? "INTEGRATIONS"
-                          : view === "automations"
-                            ? "AUTOMATIONS"
-                            : view === "notifications"
-                              ? "INBOX"
-                              : view === "analytics"
-                                ? "INSIGHTS"
-                                : view === "teams"
-                                  ? "TEAMS"
-                                  : view === "members"
-                                    ? "MEMBERSHIP"
-                                    : view === "milestones"
-                                      ? "MILESTONE TIMELINE"
-                                      : view === "calendar"
-                                        ? "TASK CALENDAR"
-                                        : view === "board"
-                                          ? "TASK BOARD"
-                                          : view === "list"
-                                            ? "TASK LIST"
-                                            : view === "tasks"
-                                              ? "MY WORK"
-                                              : "OVERVIEW"}
+          {view === "overview" ? (
+            <section
+              aria-label="Workspace overview banner"
+              className="overview-hero"
+            >
+              <div className="overview-hero-copy">
+                <p className="overview-hero-eyebrow">
+                  Welcome back, {user.name.split(" ")[0] || user.name} 👋
+                </p>
+                <h1>Here&apos;s your overview</h1>
+                <p>
+                  Track your projects, manage tasks and achieve more, all in one
+                  place.
+                </p>
               </div>
+              <div className="overview-hero-right">
+                <div className="overview-hero-meta">
+                  <span className="overview-date-pill">{today}</span>
+                  <span className="overview-quote">
+                    &ldquo;Dream big, Achieve more!&rdquo;
+                  </span>
+                </div>
+                <div className="overview-hero-actions">
+                  <button
+                    aria-pressed={onlyOverdue}
+                    className={`button button-secondary${onlyOverdue ? " filter-active" : ""}`}
+                    onClick={() => setOnlyOverdue((value) => !value)}
+                    type="button"
+                  >
+                    Filter overdue
+                  </button>
+                  <button
+                    className="button button-primary"
+                    onClick={() => setShowTaskForm(true)}
+                    type="button"
+                  >
+                    <span aria-hidden="true">＋</span> Create new
+                  </button>
+                </div>
+              </div>
+            </section>
+          ) : (
+            <div className="welcome-row">
+              <div>
+                <div className="date-chip">
+                  <span
+                    className={`module-pill ${
+                      view === "projects"
+                        ? "module-tone-projects"
+                        : view === "tasks" ||
+                            view === "board" ||
+                            view === "list" ||
+                            view === "milestones"
+                          ? "module-tone-tasks"
+                          : view === "calendar"
+                            ? "module-tone-calendar"
+                            : view === "teams" || view === "members"
+                              ? "module-tone-teams"
+                              : view === "analytics" || view === "reports"
+                                ? "module-tone-analytics"
+                                : view === "notifications"
+                                  ? "module-tone-notifications"
+                                  : view === "settings"
+                                    ? "module-tone-settings"
+                                    : "module-tone-admin"
+                    }`}
+                  >
+                    {view === "settings"
+                      ? "SETTINGS"
+                      : view === "audit"
+                        ? "AUDIT LOG"
+                        : view === "projects"
+                          ? "PORTFOLIO"
+                          : view === "reports"
+                            ? "REPORTS"
+                            : view === "integrations"
+                              ? "INTEGRATIONS"
+                              : view === "automations"
+                                ? "AUTOMATIONS"
+                                : view === "notifications"
+                                  ? "INBOX"
+                                  : view === "analytics"
+                                    ? "INSIGHTS"
+                                    : view === "teams"
+                                      ? "TEAMS"
+                                      : view === "members"
+                                        ? "MEMBERSHIP"
+                                        : view === "milestones"
+                                          ? "MILESTONES"
+                                          : view === "calendar"
+                                            ? "CALENDAR"
+                                            : view === "board"
+                                              ? "TASK BOARD"
+                                              : view === "list"
+                                                ? "TASK LIST"
+                                                : "MY WORK"}
+                  </span>
+                  <span>{today.toUpperCase()}</span>
+                </div>
               <h1>
                 {view === "settings" ? (
                   "Organization settings"
@@ -3864,7 +4030,7 @@ function Dashboard({
                                             ? "Sort, filter, and update tasks across your project."
                                             : view === "tasks"
                                               ? "Your assigned work, due dates and current priorities."
-                                              : "Here&apos;s what&apos;s happening across your workspace today."}
+                                              : "Here's what's happening across your workspace today."}
               </p>
             </div>
             {view === "projects" ? (
@@ -4082,6 +4248,7 @@ function Dashboard({
               </div>
             )}
           </div>
+          )}
 
           {view === "settings" ? (
             <>
@@ -4102,106 +4269,149 @@ function Dashboard({
                   tone="green"
                 />
               </section>
-              <section className="panel portfolio-panel">
-                <div className="panel-heading portfolio-heading">
-                  <div>
-                    <h2>Organization settings</h2>
-                    <p>
-                      Workspace identity and details for{" "}
-                      {dashboard.organization.name}.
-                    </p>
-                  </div>
-                  <span className="panel-kicker">
-                    {orgSettings ? displayRole(orgSettings.role) : ""}
-                  </span>
-                </div>
-                {orgSettingsNotice && (
-                  <p className="task-detail-notice" role="status">
-                    {orgSettingsNotice}
-                  </p>
-                )}
-                {orgSettingsLoading ? (
-                  <div className="task-detail-message" role="status">
-                    Loading organization settings…
-                  </div>
-                ) : !orgSettings ? (
-                  <div className="task-detail-message" role="alert">
-                    <p>
-                      {orgSettingsError ||
-                        "Organization settings could not be loaded."}
-                    </p>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setOrgSettingsRetry((retry) => retry + 1)}
-                      type="button"
-                    >
-                      Try again
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    {orgSettingsError && (
-                      <p className="form-error" role="alert">
-                        {orgSettingsError}
+              <div className="analytics-visual-grid">
+                <section className="panel portfolio-panel" style={{ marginTop: 0 }}>
+                  <div className="panel-heading portfolio-heading">
+                    <div>
+                      <h2>Workspace Identity</h2>
+                      <p>
+                        Manage organization name, slug, and lifecycle status for{" "}
+                        {dashboard.organization.name}.
                       </p>
-                    )}
-                    <form
-                      className="settings-form"
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void saveOrganizationSettings();
-                      }}
-                    >
-                      <label htmlFor="organization-name">
-                        Organization name
-                      </label>
-                      <input
-                        id="organization-name"
-                        maxLength={120}
-                        disabled={
-                          !orgSettings.canManageSettings || orgSettingsSaving
-                        }
-                        onChange={(event) =>
-                          setOrgSettingsName(event.target.value)
-                        }
-                        value={orgSettingsName}
-                      />
-                      <label htmlFor="organization-slug">Slug</label>
-                      <input
-                        id="organization-slug"
-                        readOnly
-                        value={orgSettings.organization.slug}
-                      />
-                      <p className="form-note">
-                        Status: {orgSettings.organization.status} · Created{" "}
-                        {new Date(
-                          orgSettings.organization.createdAt,
-                        ).toLocaleDateString()}
+                    </div>
+                    <span className="module-pill module-tone-settings">
+                      {orgSettings ? displayRole(orgSettings.role) : displayRole(role)}
+                    </span>
+                  </div>
+                  {orgSettingsNotice && (
+                    <p className="task-detail-notice" role="status">
+                      {orgSettingsNotice}
+                    </p>
+                  )}
+                  {orgSettingsLoading ? (
+                    <div className="task-detail-message" role="status">
+                      Loading organization settings…
+                    </div>
+                  ) : !orgSettings ? (
+                    <div className="task-detail-message" role="alert">
+                      <p>
+                        {orgSettingsError ||
+                          "Organization settings could not be loaded."}
                       </p>
-                      {!orgSettings.canManageSettings && (
-                        <p className="form-note">
-                          Only the workspace owner can rename this organization.
-                        </p>
-                      )}
-                      <div>
+                      {role === "TEAM_MEMBER" ||
+                      orgSettingsError.toLowerCase().includes("role") ? (
                         <button
                           className="button button-primary"
-                          disabled={
-                            !orgSettings.canManageSettings ||
-                            orgSettingsSaving ||
-                            !orgSettingsName.trim() ||
-                            orgSettingsName.trim() ===
-                              orgSettings.organization.name
-                          }
-                          type="submit"
+                          onClick={() => void onOpenTasks()}
+                          type="button"
                         >
-                          {orgSettingsSaving ? "Saving…" : "Save changes"}
+                          Go to My Work →
                         </button>
-                      </div>
-                    </form>
-                  </>
-                )}
-              </section>
+                      ) : (
+                        <button
+                          className="button button-secondary"
+                          onClick={() => setOrgSettingsRetry((retry) => retry + 1)}
+                          type="button"
+                        >
+                          Try again
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {orgSettingsError && (
+                        <p className="form-error" role="alert">
+                          {orgSettingsError}
+                        </p>
+                      )}
+                      <form
+                        className="settings-form"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void saveOrganizationSettings();
+                        }}
+                      >
+                        <label htmlFor="organization-name">
+                          Organization name
+                        </label>
+                        <input
+                          id="organization-name"
+                          maxLength={120}
+                          disabled={
+                            !orgSettings.canManageSettings || orgSettingsSaving
+                          }
+                          onChange={(event) =>
+                            setOrgSettingsName(event.target.value)
+                          }
+                          value={orgSettingsName}
+                        />
+                        <label htmlFor="organization-slug">Workspace slug</label>
+                        <input
+                          id="organization-slug"
+                          readOnly
+                          value={orgSettings.organization.slug}
+                        />
+                        <p className="form-note">
+                          Status: {orgSettings.organization.status} · Created{" "}
+                          {new Date(
+                            orgSettings.organization.createdAt,
+                          ).toLocaleDateString()}
+                        </p>
+                        {!orgSettings.canManageSettings && (
+                          <p className="form-note">
+                            Only the workspace owner can rename this organization.
+                          </p>
+                        )}
+                        <div>
+                          <button
+                            className="button button-primary"
+                            disabled={
+                              !orgSettings.canManageSettings ||
+                              orgSettingsSaving ||
+                              !orgSettingsName.trim() ||
+                              orgSettingsName.trim() ===
+                                orgSettings.organization.name
+                            }
+                            type="submit"
+                          >
+                            {orgSettingsSaving ? "Saving…" : "Save changes"}
+                          </button>
+                        </div>
+                      </form>
+                    </>
+                  )}
+                </section>
+
+                <section className="panel flow-panel" style={{ marginTop: 0 }}>
+                  <div className="flow-panel-head">
+                    <div>
+                      <h2>Security &amp; Architecture Controls</h2>
+                      <p>Active enterprise safeguards enforced by the Express API.</p>
+                    </div>
+                    <span className="module-pill module-tone-admin">
+                      ENTERPRISE
+                    </span>
+                  </div>
+                  <div className="profile-detail-grid">
+                    <div className="profile-detail-item">
+                      <span>Tenant Isolation</span>
+                      <strong>Strict Row-Scoped · Cross-Tenant 404</strong>
+                    </div>
+                    <div className="profile-detail-item">
+                      <span>Authentication</span>
+                      <strong>JWT Access + Rotating HttpOnly Refresh</strong>
+                    </div>
+                    <div className="profile-detail-item">
+                      <span>Concurrency Control</span>
+                      <strong>Optimistic Versioning (HTTP 409)</strong>
+                    </div>
+                    <div className="profile-detail-item">
+                      <span>Realtime &amp; Queues</span>
+                      <strong>Redis Pub/Sub SSE + 4 BullMQ Workers</strong>
+                    </div>
+                  </div>
+                </section>
+              </div>
             </>
           ) : view === "audit" ? (
             <>
@@ -4225,13 +4435,24 @@ function Dashboard({
                 ) : auditError ? (
                   <div className="task-detail-message" role="alert">
                     <p>{auditError}</p>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setAuditRetry((retry) => retry + 1)}
-                      type="button"
-                    >
-                      Try again
-                    </button>
+                    {role === "TEAM_MEMBER" ||
+                    auditError.toLowerCase().includes("role") ? (
+                      <button
+                        className="button button-primary"
+                        onClick={() => void onOpenTasks()}
+                        type="button"
+                      >
+                        Go to My Work →
+                      </button>
+                    ) : (
+                      <button
+                        className="button button-secondary"
+                        onClick={() => setAuditRetry((retry) => retry + 1)}
+                        type="button"
+                      >
+                        Try again
+                      </button>
+                    )}
                   </div>
                 ) : auditLogs.length ? (
                   <div className="table-scroll">
@@ -4293,9 +4514,24 @@ function Dashboard({
                   <strong className="stat-value">
                     {dashboard.summary.activeProjects}
                   </strong>
-                  <span className="stat-note">
-                    {dashboard.summary.totalProjects} total projects
-                  </span>
+                  <div className="stat-bottom-row">
+                    <span className="stat-note">
+                      {dashboard.summary.totalProjects} total projects
+                    </span>
+                    <svg
+                      aria-hidden="true"
+                      className="stat-sparkline"
+                      viewBox="0 0 72 26"
+                    >
+                      <path
+                        d="M2 22 C 16 20, 22 10, 36 14 C 48 18, 56 6, 70 4"
+                        fill="none"
+                        stroke="#1769ff"
+                        strokeLinecap="round"
+                        strokeWidth="2.4"
+                      />
+                    </svg>
+                  </div>
                 </article>
                 <article className="stat-card">
                   <div className="stat-topline">
@@ -4305,9 +4541,24 @@ function Dashboard({
                   <strong className="stat-value">
                     {dashboard.summary.completedTasks}
                   </strong>
-                  <span className="stat-note">
-                    {dashboard.summary.completedThisWeek} completed this week
-                  </span>
+                  <div className="stat-bottom-row">
+                    <span className="stat-note">
+                      {dashboard.summary.completedThisWeek} completed this week
+                    </span>
+                    <svg
+                      aria-hidden="true"
+                      className="stat-sparkline"
+                      viewBox="0 0 72 26"
+                    >
+                      <path
+                        d="M2 20 C 16 18, 26 22, 38 12 C 50 4, 60 12, 70 6"
+                        fill="none"
+                        stroke="#10b981"
+                        strokeLinecap="round"
+                        strokeWidth="2.4"
+                      />
+                    </svg>
+                  </div>
                 </article>
                 <article className="stat-card">
                   <div className="stat-topline">
@@ -4317,7 +4568,22 @@ function Dashboard({
                   <strong className="stat-value">
                     {dashboard.summary.teamMembers}
                   </strong>
-                  <span className="stat-note">Active in this workspace</span>
+                  <div className="stat-bottom-row">
+                    <span className="stat-note">Active in this workspace</span>
+                    <svg
+                      aria-hidden="true"
+                      className="stat-sparkline"
+                      viewBox="0 0 72 26"
+                    >
+                      <path
+                        d="M2 18 C 18 16, 26 18, 40 12 C 52 8, 60 10, 70 4"
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeLinecap="round"
+                        strokeWidth="2.4"
+                      />
+                    </svg>
+                  </div>
                 </article>
                 <article className="stat-card">
                   <div className="stat-topline">
@@ -4327,9 +4593,27 @@ function Dashboard({
                   <strong className="stat-value">
                     {dashboard.summary.overdueTasks.toString().padStart(2, "0")}
                   </strong>
-                  <span className="stat-note">Needs attention</span>
+                  <div className="stat-bottom-row">
+                    <span className="stat-note">Needs attention</span>
+                    <svg
+                      aria-hidden="true"
+                      className="stat-sparkline"
+                      viewBox="0 0 72 26"
+                    >
+                      <path
+                        d="M2 8 C 16 12, 28 20, 42 18 C 54 16, 62 12, 70 15"
+                        fill="none"
+                        stroke="#f04452"
+                        strokeLinecap="round"
+                        strokeWidth="2.4"
+                      />
+                    </svg>
+                  </div>
                 </article>
               </section>
+
+              <div className="overview-workspace-grid">
+                <div className="overview-main-column">
 
               <div className="content-grid">
                 <section className="panel progress-panel" id="projects">
@@ -4619,6 +4903,108 @@ function Dashboard({
                   />
                 )}
               </section>
+                </div>
+
+                <aside className="overview-rail" aria-label="Workspace quick tools">
+                  <section className="panel mini-calendar-panel">
+                    <div className="mini-calendar-head">
+                      <h3>{miniCalMonthLabel}</h3>
+                      <span className="module-pill module-tone-calendar">
+                        Today {miniCalToday}
+                      </span>
+                    </div>
+                    <div className="mini-calendar-grid">
+                      {["S", "M", "T", "W", "T", "F", "S"].map((d, idx) => (
+                        <span className="mini-calendar-dow" key={`${d}-${idx}`}>
+                          {d}
+                        </span>
+                      ))}
+                      {miniCalCells.map((day, idx) => (
+                        <span
+                          className={`mini-calendar-day${day === miniCalToday ? " is-today" : ""}`}
+                          key={`cal-${idx}`}
+                        >
+                          {day ?? ""}
+                        </span>
+                      ))}
+                    </div>
+                    <button
+                      className="button button-secondary mini-calendar-link"
+                      onClick={() => void onOpenCalendar()}
+                      type="button"
+                    >
+                      View Full Calendar →
+                    </button>
+                  </section>
+
+                  <section className="panel quick-actions-panel">
+                    <h3>Quick Actions</h3>
+                    <div className="quick-actions-grid">
+                      <button
+                        className="quick-action-tile qa-blue"
+                        onClick={() => void onOpenProjects()}
+                        type="button"
+                      >
+                        <span className="quick-action-icon" aria-hidden="true">
+                          ▣
+                        </span>
+                        <span>Projects</span>
+                      </button>
+                      <button
+                        className="quick-action-tile qa-teal"
+                        onClick={() => setShowTaskForm(true)}
+                        type="button"
+                      >
+                        <span className="quick-action-icon" aria-hidden="true">
+                          ＋
+                        </span>
+                        <span>Add Task</span>
+                      </button>
+                      <button
+                        className="quick-action-tile qa-amber"
+                        onClick={() => void onOpenMembers()}
+                        type="button"
+                      >
+                        <span className="quick-action-icon" aria-hidden="true">
+                          ♙
+                        </span>
+                        <span>Team</span>
+                      </button>
+                      <button
+                        className="quick-action-tile qa-violet"
+                        onClick={() => void onOpenCalendar()}
+                        type="button"
+                      >
+                        <span className="quick-action-icon" aria-hidden="true">
+                          ◷
+                        </span>
+                        <span>Calendar</span>
+                      </button>
+                    </div>
+                  </section>
+
+                  <section className="productivity-callout">
+                    <h3>Boost your productivity</h3>
+                    <p>
+                      {role === "TEAM_MEMBER"
+                        ? "Stay on top of your assigned tasks, comments, and upcoming due dates."
+                        : "Track cycle time, team workload, and delivery health in real time."}
+                    </p>
+                    <button
+                      onClick={() =>
+                        void (role === "TEAM_MEMBER"
+                          ? onOpenTasks()
+                          : onOpenAnalytics())
+                      }
+                      type="button"
+                    >
+                      {role === "TEAM_MEMBER"
+                        ? "Open My Work →"
+                        : "Explore Analytics →"}
+                    </button>
+                  </section>
+                </aside>
+              </div>
 
               <footer className="page-footer">
                 <span>
@@ -4826,13 +5212,24 @@ function Dashboard({
                 ) : exportsError ? (
                   <div className="task-detail-message" role="alert">
                     <p>{exportsError}</p>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setExportsRetry((retry) => retry + 1)}
-                      type="button"
-                    >
-                      Try again
-                    </button>
+                    {role === "TEAM_MEMBER" ||
+                    exportsError.toLowerCase().includes("role") ? (
+                      <button
+                        className="button button-primary"
+                        onClick={() => void onOpenTasks()}
+                        type="button"
+                      >
+                        Go to My Work →
+                      </button>
+                    ) : (
+                      <button
+                        className="button button-secondary"
+                        onClick={() => setExportsRetry((retry) => retry + 1)}
+                        type="button"
+                      >
+                        Try again
+                      </button>
+                    )}
                   </div>
                 ) : exportJobs.length ? (
                   <ul className="project-members-list">
@@ -4938,6 +5335,41 @@ function Dashboard({
                   }
                   tone="amber"
                 />
+              </section>
+
+              <section className="panel flow-panel" aria-label="Webhook delivery flow">
+                <div className="flow-panel-head">
+                  <div>
+                    <h2>Signed Webhook Delivery Pipeline</h2>
+                    <p>How outbound events are encrypted, signed, and delivered safely.</p>
+                  </div>
+                  <span className="module-pill module-tone-admin">HMAC-SHA256</span>
+                </div>
+                <div className="flow-diagram">
+                  <div className="flow-node">
+                    <span className="flow-step-tag">01 · Trigger</span>
+                    <strong>Workspace Event</strong>
+                    <small>Task, project, or milestone mutation</small>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-violet">
+                    <span className="flow-step-tag">02 · Security</span>
+                    <strong>AES-256-GCM Secret</strong>
+                    <small>Encrypted endpoint secret &amp; HMAC signature</small>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-cyan">
+                    <span className="flow-step-tag">03 · Queue</span>
+                    <strong>BullMQ Worker</strong>
+                    <small>Async delivery with backoff &amp; retries</small>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-teal">
+                    <span className="flow-step-tag">04 · Result</span>
+                    <strong>Delivery Log</strong>
+                    <small>{webhookDeliveries.filter((d) => d.status === "SENT").length} sent deliveries recorded</small>
+                  </div>
+                </div>
               </section>
 
               {integrationNotice && (
@@ -5109,13 +5541,24 @@ function Dashboard({
                 <section className="panel">
                   <div className="task-detail-message" role="alert">
                     <p>{integrationsError}</p>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setIntegrationsRetry((retry) => retry + 1)}
-                      type="button"
-                    >
-                      Try again
-                    </button>
+                    {role === "TEAM_MEMBER" ||
+                    integrationsError.toLowerCase().includes("role") ? (
+                      <button
+                        className="button button-primary"
+                        onClick={() => void onOpenTasks()}
+                        type="button"
+                      >
+                        Go to My Work →
+                      </button>
+                    ) : (
+                      <button
+                        className="button button-secondary"
+                        onClick={() => setIntegrationsRetry((retry) => retry + 1)}
+                        type="button"
+                      >
+                        Try again
+                      </button>
+                    )}
                   </div>
                 </section>
               ) : (
@@ -5326,6 +5769,49 @@ function Dashboard({
                 />
               </section>
 
+              <section className="panel flow-panel" aria-label="Workflow automation pipeline">
+                <div className="flow-panel-head">
+                  <div>
+                    <h2>Automation Execution Flowchart</h2>
+                    <p>Event-driven rule evaluation and retry-safe BullMQ processing.</p>
+                  </div>
+                  <span className="module-pill module-tone-tasks">
+                    {workflows.filter((w) => w.enabled).length} Active Rules
+                  </span>
+                </div>
+                <div className="flow-diagram">
+                  <div className="flow-node">
+                    <span className="flow-step-tag">01 · Event</span>
+                    <strong>Domain Event</strong>
+                    <small>Task status or milestone update</small>
+                    <span className="flow-metric">{workflows.length} rules</span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-violet">
+                    <span className="flow-step-tag">02 · Match</span>
+                    <strong>Condition Check</strong>
+                    <small>Priority, status, or project filter</small>
+                    <span className="flow-metric">{workflows.filter((w) => w.enabled).length} enabled</span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-cyan">
+                    <span className="flow-step-tag">03 · Enqueue</span>
+                    <strong>Workflow Worker</strong>
+                    <small>Durable execution row + BullMQ job</small>
+                    <span className="flow-metric">{workflowExecutions.length} runs</span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-teal">
+                    <span className="flow-step-tag">04 · Action</span>
+                    <strong>Automated Action</strong>
+                    <small>Assign, notify, or update status</small>
+                    <span className="flow-metric">
+                      {workflowExecutions.filter((e) => e.status === "COMPLETED").length} ok
+                    </span>
+                  </div>
+                </div>
+              </section>
+
               {workflowNotice && (
                 <p className="task-detail-notice" role="status">
                   {workflowNotice}
@@ -5347,13 +5833,24 @@ function Dashboard({
                 <section className="panel">
                   <div className="task-detail-message" role="alert">
                     <p>{workflowsError}</p>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setWorkflowsRetry((retry) => retry + 1)}
-                      type="button"
-                    >
-                      Try again
-                    </button>
+                    {role === "TEAM_MEMBER" ||
+                    workflowsError.toLowerCase().includes("role") ? (
+                      <button
+                        className="button button-primary"
+                        onClick={() => void onOpenTasks()}
+                        type="button"
+                      >
+                        Go to My Work →
+                      </button>
+                    ) : (
+                      <button
+                        className="button button-secondary"
+                        onClick={() => setWorkflowsRetry((retry) => retry + 1)}
+                        type="button"
+                      >
+                        Try again
+                      </button>
+                    )}
                   </div>
                 </section>
               ) : (
@@ -5703,13 +6200,24 @@ function Dashboard({
                 <section className="panel">
                   <div className="task-detail-message" role="alert">
                     <p>{analyticsError}</p>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setAnalyticsRetry((retry) => retry + 1)}
-                      type="button"
-                    >
-                      Try again
-                    </button>
+                    {role === "TEAM_MEMBER" ||
+                    analyticsError.toLowerCase().includes("role") ? (
+                      <button
+                        className="button button-primary"
+                        onClick={() => void onOpenTasks()}
+                        type="button"
+                      >
+                        Go to My Work →
+                      </button>
+                    ) : (
+                      <button
+                        className="button button-secondary"
+                        onClick={() => setAnalyticsRetry((retry) => retry + 1)}
+                        type="button"
+                      >
+                        Try again
+                      </button>
+                    )}
                   </div>
                 </section>
               ) : analyticsData ? (
@@ -5739,6 +6247,79 @@ function Dashboard({
                       tone="blue"
                     />
                   </section>
+
+                  <div className="analytics-visual-grid">
+                    <section className="panel flow-panel" style={{ marginTop: 0 }}>
+                      <div className="flow-panel-head">
+                        <div>
+                          <h2>Delivery &amp; Overdue Rates</h2>
+                          <p>Live completion efficiency vs. overdue ratio.</p>
+                        </div>
+                        <span className="module-pill module-tone-analytics">
+                          FastAPI Compute
+                        </span>
+                      </div>
+                      <div className="rate-bar-row">
+                        <div className="rate-bar-label">
+                          <span>Completion rate</span>
+                          <span>{analyticsData.summary.completionRate}%</span>
+                        </div>
+                        <div className="rate-bar-track">
+                          <div
+                            className="rate-bar-fill-teal"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, analyticsData.summary.completionRate))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="rate-bar-row">
+                        <div className="rate-bar-label">
+                          <span>Overdue rate</span>
+                          <span>{analyticsData.summary.overdueRate}%</span>
+                        </div>
+                        <div className="rate-bar-track">
+                          <div
+                            className="rate-bar-fill-coral"
+                            style={{
+                              width: `${Math.min(100, Math.max(0, analyticsData.summary.overdueRate))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="panel flow-panel" style={{ marginTop: 0 }}>
+                      <div className="flow-panel-head">
+                        <div>
+                          <h2>Analytics Service Flow</h2>
+                          <p>Express-authorized compute pipeline via FastAPI.</p>
+                        </div>
+                        <span className="module-pill module-tone-overview">
+                          {analyticsData.summary.totalTasks} tasks
+                        </span>
+                      </div>
+                      <div className="flow-diagram">
+                        <div className="flow-node flow-navy">
+                          <span className="flow-step-tag">01 · Auth</span>
+                          <strong>Express RBAC</strong>
+                          <small>Tenant-scoped task snapshot</small>
+                        </div>
+                        <span className="flow-arrow" aria-hidden="true">→</span>
+                        <div className="flow-node flow-cyan">
+                          <span className="flow-step-tag">02 · Compute</span>
+                          <strong>FastAPI Engine</strong>
+                          <small>Cycle time, workload &amp; health</small>
+                        </div>
+                        <span className="flow-arrow" aria-hidden="true">→</span>
+                        <div className="flow-node flow-teal">
+                          <span className="flow-step-tag">03 · Render</span>
+                          <strong>Insights UI</strong>
+                          <small>{analyticsData.projects.length} projects scored</small>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
 
                   <section className="panel portfolio-panel">
                     <div className="panel-heading portfolio-heading">
@@ -6872,6 +7453,67 @@ function Dashboard({
                 />
               </section>
 
+              <section className="panel flow-panel" aria-label="Portfolio stage pipeline">
+                <div className="flow-panel-head">
+                  <div>
+                    <h2>Portfolio Delivery Pipeline</h2>
+                    <p>Distribution of projects across lifecycle stages.</p>
+                  </div>
+                  <span className="module-pill module-tone-projects">
+                    {projects.length} Total Projects
+                  </span>
+                </div>
+                <div className="flow-diagram">
+                  <div className="flow-node">
+                    <span className="flow-step-tag">Stage 1</span>
+                    <strong>Planning</strong>
+                    <span className="flow-metric">{projectCounts.planning}</span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-teal">
+                    <span className="flow-step-tag">Stage 2</span>
+                    <strong>Active Delivery</strong>
+                    <span className="flow-metric">{projectCounts.active}</span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-amber">
+                    <span className="flow-step-tag">Stage 3</span>
+                    <strong>On Hold</strong>
+                    <span className="flow-metric">
+                      {projects.filter((p) => p.status === "ON_HOLD").length}
+                    </span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-violet">
+                    <span className="flow-step-tag">Stage 4</span>
+                    <strong>Completed</strong>
+                    <span className="flow-metric">{projectCounts.completed}</span>
+                  </div>
+                </div>
+                {projects.length > 0 && (
+                  <div className="segmented-bar" aria-label="Project stage distribution">
+                    <div
+                      className="seg-blue"
+                      style={{ width: `${(projectCounts.planning / projects.length) * 100}%` }}
+                    />
+                    <div
+                      className="seg-teal"
+                      style={{ width: `${(projectCounts.active / projects.length) * 100}%` }}
+                    />
+                    <div
+                      className="seg-amber"
+                      style={{
+                        width: `${(projects.filter((p) => p.status === "ON_HOLD").length / projects.length) * 100}%`,
+                      }}
+                    />
+                    <div
+                      className="seg-violet"
+                      style={{ width: `${(projectCounts.completed / projects.length) * 100}%` }}
+                    />
+                  </div>
+                )}
+              </section>
+
               <section className="panel portfolio-panel">
                 {projectNotice && (
                   <p className="task-detail-notice" role="status">
@@ -7856,6 +8498,81 @@ function Dashboard({
                 />
               </section>
 
+              <section className="panel flow-panel" aria-label="My work pipeline flowchart">
+                <div className="flow-panel-head">
+                  <div>
+                    <h2>My Work Execution Flowchart</h2>
+                    <p>Live task progression across your assigned workflow stages.</p>
+                  </div>
+                  <span className="module-pill module-tone-tasks">
+                    {taskSummary.inProgress} In Progress
+                  </span>
+                </div>
+                <div className="flow-diagram">
+                  <div className="flow-node flow-amber">
+                    <span className="flow-step-tag">Stage 01</span>
+                    <strong>To Do</strong>
+                    <small>Queued &amp; ready to start</small>
+                    <span className="flow-metric">
+                      {assignedTasks.filter((t) => t.status === "TODO").length}
+                    </span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node">
+                    <span className="flow-step-tag">Stage 02</span>
+                    <strong>In Progress</strong>
+                    <small>Currently active work</small>
+                    <span className="flow-metric">
+                      {assignedTasks.filter((t) => t.status === "IN_PROGRESS").length}
+                    </span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-violet">
+                    <span className="flow-step-tag">Stage 03</span>
+                    <strong>In Review</strong>
+                    <small>Awaiting verification</small>
+                    <span className="flow-metric">
+                      {assignedTasks.filter((t) => t.status === "IN_REVIEW").length}
+                    </span>
+                  </div>
+                  <span className="flow-arrow" aria-hidden="true">→</span>
+                  <div className="flow-node flow-teal">
+                    <span className="flow-step-tag">Stage 04</span>
+                    <strong>Completed</strong>
+                    <small>Delivered &amp; closed</small>
+                    <span className="flow-metric">{taskSummary.completed}</span>
+                  </div>
+                </div>
+                {taskSummary.total > 0 && (
+                  <div className="segmented-bar" aria-label="Personal task stage distribution">
+                    <div
+                      className="seg-amber"
+                      style={{
+                        width: `${(assignedTasks.filter((t) => t.status === "TODO").length / taskSummary.total) * 100}%`,
+                      }}
+                    />
+                    <div
+                      className="seg-blue"
+                      style={{
+                        width: `${(assignedTasks.filter((t) => t.status === "IN_PROGRESS").length / taskSummary.total) * 100}%`,
+                      }}
+                    />
+                    <div
+                      className="seg-violet"
+                      style={{
+                        width: `${(assignedTasks.filter((t) => t.status === "IN_REVIEW").length / taskSummary.total) * 100}%`,
+                      }}
+                    />
+                    <div
+                      className="seg-teal"
+                      style={{
+                        width: `${(taskSummary.completed / taskSummary.total) * 100}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </section>
+
               <section className="panel my-work-panel">
                 <div className="panel-heading portfolio-heading">
                   <div>
@@ -8041,6 +8758,213 @@ function Dashboard({
           )}
         </div>
       </main>
+
+      {profileDrawerOpen && (
+        <div className="profile-drawer-backdrop">
+          <button
+            aria-label="Close profile"
+            className="profile-drawer-scrim"
+            onClick={() => setProfileDrawerOpen(false)}
+            tabIndex={-1}
+            type="button"
+          />
+          <aside
+            aria-labelledby="profile-drawer-heading"
+            aria-modal="true"
+            className="profile-drawer"
+            role="dialog"
+          >
+            <div className="profile-drawer-header">
+              <div className="profile-identity">
+                <span className="profile-avatar-lg">
+                  {initials(user.name)}
+                </span>
+                <div>
+                  <span className="login-eyebrow">ACCOUNT PROFILE</span>
+                  <h2 id="profile-drawer-heading">{user.name}</h2>
+                  <p>{user.email}</p>
+                  <span className="profile-role-pill">{displayRole(role)}</span>
+                </div>
+              </div>
+              <button
+                aria-label="Close profile"
+                className="modal-close"
+                onClick={() => setProfileDrawerOpen(false)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+
+            <div className="profile-tabs" role="tablist">
+              <button
+                aria-selected={profileTab === "details"}
+                className={`profile-tab${profileTab === "details" ? " is-active" : ""}`}
+                onClick={() => {
+                  setProfileTab("details");
+                  setProfileError("");
+                }}
+                role="tab"
+                type="button"
+              >
+                Profile details
+              </button>
+              <button
+                aria-selected={profileTab === "edit"}
+                className={`profile-tab${profileTab === "edit" ? " is-active" : ""}`}
+                onClick={() => {
+                  setProfileNameInput(user.name);
+                  setProfileError("");
+                  setProfileSuccess("");
+                  setProfileTab("edit");
+                }}
+                role="tab"
+                type="button"
+              >
+                Edit profile
+              </button>
+            </div>
+
+            <div className="profile-drawer-body">
+              {profileSuccess && (
+                <div className="profile-banner-success" role="status">
+                  {profileSuccess}
+                </div>
+              )}
+              {profileError && (
+                <div className="profile-banner-error" role="alert">
+                  {profileError}
+                </div>
+              )}
+
+              {profileTab === "details" ? (
+                <div className="profile-detail-grid">
+                  <div className="profile-detail-item">
+                    <span>Full name</span>
+                    <strong>{user.name}</strong>
+                  </div>
+                  <div className="profile-detail-item">
+                    <span>Work email</span>
+                    <strong>{user.email}</strong>
+                  </div>
+                  <div className="profile-detail-item">
+                    <span>Workspace</span>
+                    <strong>{dashboard.organization.name}</strong>
+                  </div>
+                  <div className="profile-detail-item">
+                    <span>Workspace role</span>
+                    <strong>{displayRole(role)}</strong>
+                  </div>
+                  <div className="profile-detail-item">
+                    <span>Account ID</span>
+                    <strong className="profile-mono">{user.id}</strong>
+                  </div>
+                  <div className="profile-detail-item">
+                    <span>Session status</span>
+                    <strong>Active · Verified</strong>
+                  </div>
+                </div>
+              ) : (
+                <form
+                  className="task-form"
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    const trimmed = profileNameInput.trim();
+                    if (trimmed.length < 2) {
+                      setProfileError(
+                        "Display name must be at least 2 characters.",
+                      );
+                      return;
+                    }
+                    setProfileSaving(true);
+                    setProfileError("");
+                    setProfileSuccess("");
+                    try {
+                      await onUpdateProfile(trimmed);
+                      setProfileSuccess("Profile updated successfully.");
+                      setProfileTab("details");
+                    } catch (cause) {
+                      setProfileError(
+                        cause instanceof Error
+                          ? cause.message
+                          : "Could not update profile.",
+                      );
+                    } finally {
+                      setProfileSaving(false);
+                    }
+                  }}
+                >
+                  <label htmlFor="profile-name-input">Full name</label>
+                  <input
+                    id="profile-name-input"
+                    maxLength={120}
+                    minLength={2}
+                    onChange={(event) => setProfileNameInput(event.target.value)}
+                    required
+                    value={profileNameInput}
+                  />
+                  <label htmlFor="profile-email-readonly">Work email</label>
+                  <input
+                    disabled
+                    id="profile-email-readonly"
+                    value={user.email}
+                  />
+                  <label htmlFor="profile-role-readonly">Role</label>
+                  <input
+                    disabled
+                    id="profile-role-readonly"
+                    value={displayRole(role)}
+                  />
+                  <div className="profile-edit-actions">
+                    <button
+                      className="button button-secondary"
+                      onClick={() => {
+                        setProfileTab("details");
+                        setProfileError("");
+                      }}
+                      type="button"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      className="button button-primary"
+                      disabled={profileSaving}
+                      type="submit"
+                    >
+                      {profileSaving ? "Saving..." : "Save changes"}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            <div className="profile-drawer-footer">
+              <button
+                className="button button-secondary"
+                onClick={() => {
+                  setProfileNameInput(user.name);
+                  setProfileError("");
+                  setProfileSuccess("");
+                  setProfileTab("edit");
+                }}
+                type="button"
+              >
+                Edit profile
+              </button>
+              <button
+                className="button button-danger-outline"
+                onClick={() => {
+                  setProfileDrawerOpen(false);
+                  onLogout();
+                }}
+                type="button"
+              >
+                Logout
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
 
       {showTaskForm && (
         <div className="modal-backdrop">
@@ -10484,6 +11408,22 @@ export default function Home() {
       setView(requested as WorkspaceView);
     }
   }, [user]);
+
+  useEffect(() => {
+    if (screen !== "dashboard" || !user || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.hash = "";
+    if (view === "overview") {
+      url.searchParams.delete("view");
+    } else {
+      url.searchParams.set("view", view);
+    }
+    const nextUrl = `${url.pathname}${url.search}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (currentUrl !== nextUrl) {
+      window.history.replaceState(null, "", nextUrl);
+    }
+  }, [screen, user, view]);
   const [token, setToken] = useState("");
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState("");
@@ -10812,6 +11752,15 @@ export default function Home() {
     setView("overview");
     setError("");
     setScreen("login");
+    router.replace("/login");
+  }
+
+  async function handleUpdateProfile(name: string) {
+    const response = await api.updateProfile(token, name);
+    setUser(response.user);
+    if (organizationId) {
+      await loadDashboard(token, organizationId);
+    }
   }
 
   async function handleOrganizationSelect(nextOrganizationId: string) {
@@ -10836,7 +11785,9 @@ export default function Home() {
       try {
         const response = await api.projects(token, nextOrganizationId);
         setProjects(response.projects);
-        const firstProject = response.projects[0];
+        const firstProject =
+        response.projects.find((item) => item.status === "ACTIVE") ??
+        response.projects[0];
         setBoardProjectId(firstProject?.id ?? "");
         if (firstProject)
           await loadBoardTasks(token, nextOrganizationId, firstProject.id);
@@ -10879,7 +11830,9 @@ export default function Home() {
     try {
       const response = await api.projects(token, organizationId);
       setProjects(response.projects);
-      const firstProject = response.projects[0];
+      const firstProject =
+        response.projects.find((item) => item.status === "ACTIVE") ??
+        response.projects[0];
       setBoardProjectId(firstProject?.id ?? "");
       setView(nextView);
       if (firstProject)
@@ -11835,6 +12788,7 @@ export default function Home() {
         onLoadAuditLogs={handleLoadAuditLogs}
         onCreateProject={handleCreateProject}
         onLogout={() => void handleLogout()}
+        onUpdateProfile={handleUpdateProfile}
         onSelectOrganization={(id) => void handleOrganizationSelect(id)}
         onUpdateTask={handleUpdateTask}
         organizationId={organizationId}

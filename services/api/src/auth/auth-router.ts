@@ -335,6 +335,38 @@ authRouter.get("/me", requireAuth, (req, res) => {
   });
 });
 
+authRouter.patch("/me", requireAuth, async (req, res) => {
+  const auth = res.locals.auth as AuthContext;
+  const rawName = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+  if (rawName.length < 2 || rawName.length > 120) {
+    res.status(400).json({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Name must be between 2 and 120 characters.",
+        requestId: res.locals.requestId,
+      },
+    });
+    return;
+  }
+
+  const updatedUser = await prisma.user.update({
+    where: { id: auth.userId },
+    data: { name: rawName },
+    select: {
+      id: true,
+      email: true,
+      name: true,
+      platformRole: true,
+    },
+  });
+
+  res.status(200).json({
+    data: {
+      user: updatedUser,
+    },
+  });
+});
+
 authRouter.get("/organizations", requireAuth, async (_req, res) => {
   const auth = res.locals.auth as AuthContext;
   const memberships = await prisma.membership.findMany({

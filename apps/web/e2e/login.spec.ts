@@ -18,6 +18,7 @@ test("shows the sign-in screen when there is no session", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: "Welcome to WorkSphere" }),
   ).toBeVisible();
+  await page.getByRole("button", { name: /Continue to Owner/ }).click();
   await expect(page.getByLabel("Work email address")).toBeVisible();
   await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
@@ -37,6 +38,7 @@ test("shows an error for invalid credentials", async ({ page }) => {
   });
 
   await page.goto("/");
+  await page.getByRole("button", { name: /Continue to Owner/ }).click();
   await page.getByLabel("Work email address").fill("person@example.com");
   await page.getByLabel("Password", { exact: true }).fill("wrong-password");
   await page.getByRole("button", { name: /Continue/ }).click();

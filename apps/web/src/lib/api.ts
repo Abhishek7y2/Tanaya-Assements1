@@ -598,6 +598,13 @@ export const api = {
       () => undefined,
     );
   },
+  updateProfile(token: string, name: string) {
+    return request<{ user: AuthUser }>("/auth/me", {
+      token,
+      method: "PATCH",
+      body: { name },
+    });
+  },
   organizations(token: string) {
     return request<{ organizations: Organization[] }>("/auth/organizations", {
       token,

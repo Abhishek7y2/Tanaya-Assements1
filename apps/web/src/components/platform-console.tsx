@@ -124,14 +124,15 @@ export default function PlatformConsole() {
   }
 
   return (
-    <main className="main-panel" style={{ padding: "28px" }}>
-      <header className="topbar" style={{ marginBottom: "20px" }}>
+    <main className="platform-main-panel">
+      <header className="topbar" style={{ marginBottom: "22px" }}>
         <div className="breadcrumb">
           <span>WorkSphere Platform</span>
           <span aria-hidden="true">›</span>
           <strong>Administration</strong>
         </div>
         <div className="topbar-actions">
+          <span className="module-pill module-tone-admin">PLATFORM ADMIN</span>
           <Link className="button button-secondary" href="/">
             Workspace
           </Link>
@@ -145,13 +146,35 @@ export default function PlatformConsole() {
         </div>
       </header>
 
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
+      <div className="platform-content">
+        <section
+          aria-label="Platform administration header"
+          className="overview-hero"
+        >
+          <div className="overview-hero-copy">
+            <p className="overview-hero-eyebrow">WORKSPHERE · PLATFORM CONSOLE</p>
+            <h1>Platform Administration</h1>
+            <p>
+              Manage multi-tenant organizations, lifecycle status, and global
+              platform health.
+            </p>
+          </div>
+          <div className="overview-hero-right">
+            <div className="overview-hero-meta">
+              <span className="overview-date-pill">
+                {overview?.organizations.total ?? 0} Organizations
+              </span>
+            </div>
+          </div>
+        </section>
 
-      <section className="stats-grid" aria-label="Platform summary">
+        {error && (
+          <p className="form-error" role="alert">
+            {error}
+          </p>
+        )}
+
+        <section className="stats-grid" aria-label="Platform summary">
         <article className="stat-card">
           <div className="stat-topline">
             <span>Organizations</span>
@@ -254,6 +277,7 @@ export default function PlatformConsole() {
           </div>
         )}
       </section>
+      </div>
     </main>
   );
 }
